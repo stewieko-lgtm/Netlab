@@ -39,6 +39,7 @@ func (s *Store) path(id string) (string, error) {
 // Save topolojiyi doğrular, UpdatedAt'i günceller, Version'ı artırır ve atomik yazar.
 // Yazma başarısız olursa t değişmeden kalır.
 func (s *Store) Save(t *model.Topology) error {
+	t.Normalize()
 	if err := t.Validate(); err != nil {
 		return fmt.Errorf("topoloji geçersiz: %w", err)
 	}
@@ -106,6 +107,10 @@ func (s *Store) Load(id string) (*model.Topology, error) {
 	if err := json.Unmarshal(data, &t); err != nil {
 		return nil, fmt.Errorf("%q okunamadı: %w", id, err)
 	}
+	if t.ID != id {
+		return nil, fmt.Errorf("%q: dosyadaki kimlik %q dosya adıyla uyuşmuyor", id, t.ID)
+	}
+	t.Normalize()
 	return &t, nil
 }
 

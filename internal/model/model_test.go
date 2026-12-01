@@ -85,6 +85,8 @@ func TestValidateErrors(t *testing.T) {
 		}, "en fazla 1 linke"},
 		{"geçersiz ipv4", func(x *Topology) { x.Nodes[0].Interfaces[0].IPv4 = "10.0.0.2" }, "IPv4"},
 		{"ipv6 reddi", func(x *Topology) { x.Nodes[0].Interfaces[0].IPv4 = "fe80::1/64" }, "IPv4"},
+		{"switch ipv4", func(x *Topology) { x.Nodes[3].Interfaces[0].IPv4 = "10.0.0.1/24" }, "IPv4 tanımlanamaz"},
+		{"internet ipv4", func(x *Topology) { x.Nodes[4].Interfaces[0].IPv4 = "dhcp" }, "IPv4 tanımlanamaz"},
 		{"kötü cidr", func(x *Topology) { x.Nodes[0].Interfaces[0].IPv4 = "10.0.0.2/40" }, "IPv4"},
 	}
 	for _, c := range cases {
@@ -115,5 +117,26 @@ func TestValidateAccumulates(t *testing.T) {
 		if !strings.Contains(err.Error(), w) {
 			t.Errorf("birikmiş hatalarda %q yok: %v", w, err)
 		}
+	}
+}
+
+func TestValidateSameNodeDifferentInterfaces(t *testing.T) {
+	x := valid()
+	x.Links = append(x.Links, link("l5", "r1", "eth2", "r1", "eth3"))
+	if err := x.Validate(); err != nil {
+		t.Fatalf("aynı düğümün iki farklı arayüzü arası link serbest olmalı: %v", err)
+	}
+}
+
+func TestNormalize(t *testing.T) {
+	x := &Topology{Nodes: []Node{{ID: "a"}}}
+	x.Normalize()
+	if x.Links == nil || x.Nodes[0].Interfaces == nil {
+		t.Fatal("nil dilimler normalize edilmedi")
+	}
+	y := &Topology{}
+	y.Normalize()
+	if y.Nodes == nil || y.Links == nil {
+		t.Fatal("Nodes/Links normalize edilmedi")
 	}
 }

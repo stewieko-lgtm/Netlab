@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,5 +131,43 @@ func TestBadID(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "x.json")); err == nil {
 		t.Fatal("dizin dışına dosya yazıldı")
+	}
+}
+
+func TestLoadIDMismatchAndNormalize(t *testing.T) {
+	dir := t.TempDir()
+	s := &Store{Dir: dir}
+	if err := s.Save(topo("lab1", "A")); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "lab1.json"))
+	if err := os.WriteFile(filepath.Join(dir, "lab2.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Load("lab2"); err == nil {
+		t.Fatal("kimlik uyuşmazlığında hata bekleniyordu")
+	}
+	l, err := s.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l) != 1 || l[0].ID != "lab1" {
+		t.Fatalf("List uyuşmayan dosyayı atlamalı: %+v", l)
+	}
+
+	empty := &model.Topology{ID: "bos", Name: "bos"}
+	if err := s.Save(empty); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, "bos.json"))
+	if strings.Contains(string(raw), "null") {
+		t.Fatalf("JSON null içermemeli: %s", raw)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "eski.json"), []byte(`{"id":"eski","name":"x","nodes":null,"links":null}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o, err := s.Load("eski")
+	if err != nil || o.Nodes == nil || o.Links == nil {
+		t.Fatalf("Load sonrası normalize edilmeli: %v %+v", err, o)
 	}
 }

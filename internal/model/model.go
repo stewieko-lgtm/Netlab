@@ -61,6 +61,21 @@ type Topology struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
+// Normalize nil dilimleri boş dilime çevirir; JSON'da null yerine [] çıkar.
+func (t *Topology) Normalize() {
+	if t.Nodes == nil {
+		t.Nodes = []Node{}
+	}
+	if t.Links == nil {
+		t.Links = []Link{}
+	}
+	for i := range t.Nodes {
+		if t.Nodes[i].Interfaces == nil {
+			t.Nodes[i].Interfaces = []Interface{}
+		}
+	}
+}
+
 var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,14}$`)
 
 // ValidID kimlik/ad kuralına (Linux arayüz adı sınırı) uyup uymadığını söyler.
@@ -139,7 +154,9 @@ func (t *Topology) Validate() error {
 				add("düğüm %q: arayüz %q birden fazla tanımlı", n.ID, ifc.Name)
 			}
 			set[ifc.Name] = true
-			if ifc.IPv4 != "" && ifc.IPv4 != "dhcp" {
+			if ifc.IPv4 != "" && (n.Kind == KindSwitch || n.Kind == KindInternet) {
+				add("düğüm %q (%s): arayüz %q üzerinde IPv4 tanımlanamaz", n.ID, n.Kind, ifc.Name)
+			} else if ifc.IPv4 != "" && ifc.IPv4 != "dhcp" {
 				if _, err := netip.ParsePrefix(ifc.IPv4); err != nil || !netip.MustParsePrefix(ifc.IPv4).Addr().Is4() {
 					add("düğüm %q, arayüz %q: IPv4 değeri %q geçersiz (boş, \"dhcp\" veya CIDR olmalı)", n.ID, ifc.Name, ifc.IPv4)
 				}
@@ -160,6 +177,8 @@ func (t *Topology) Validate() error {
 		}
 		linkIDs[l.ID] = true
 
+		// Not: aynı düğümün iki farklı arayüzü arasındaki link (loopback kablo)
+		// bilinçli olarak serbesttir; yalnızca aynı uç kendisine bağlanamaz.
 		if l.A == l.B {
 			add("link %q: bir uç kendisine bağlanamaz (%s/%s)", l.ID, l.A.NodeID, l.A.Interface)
 		}
