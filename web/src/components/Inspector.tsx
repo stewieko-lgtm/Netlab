@@ -3,6 +3,8 @@ import { validID } from '../model/ids'
 import { ipFieldAllowed, usedInterfaces } from '../model/rules'
 import { validateGateway, validateIfaceIP, validateSubnet } from '../model/ipv4'
 import type { CableEdge, DeviceNode } from '../model/flow'
+import { hasConsole, openConsoleFor } from '../actions'
+import { useUi } from '../store/ui'
 import { DeviceIcon } from './DeviceIcons'
 
 const KIND_LABEL = { pc: 'Bilgisayar', router: 'Yönlendirici', switch: 'Anahtar', internet: 'İnternet' } as const
@@ -29,6 +31,7 @@ function NodeInspector({ node, edges, locked }: { node: DeviceNode; edges: Cable
   const setConfig = useEditor((s) => s.setConfig)
   const removeNode = useEditor((s) => s.removeNode)
   const nodes = useEditor((s) => s.nodes)
+  const running = useEditor((s) => s.runtime.status === 'running')
   const defaultImage = useEditor((s) => s.deviceTypes.find((d) => d.kind === node.data.kind)?.defaultImage ?? '')
   const d = node.data
   const used = usedInterfaces(edges, node.id)
@@ -46,6 +49,30 @@ function NodeInspector({ node, edges, locked }: { node: DeviceNode; edges: Cable
     return null
   }
 
+  // Bağlı ya da IP girilmiş arayüzler açık; boşlar katlanır.
+  const renderIface = (i: (typeof d.interfaces)[number]) => {
+    const err = validateIfaceIP(i.ipv4 ?? '')
+    const p = peer(i.name)
+    return (
+      <Field key={i.name} label={`${i.name}${p ? ` → ${p}` : ''}`} error={err}>
+        <input
+          type="text"
+          className={used.has(i.name) ? 'is-linked' : ''}
+          value={i.ipv4 ?? ''}
+          placeholder="boş"
+          disabled={locked}
+          spellCheck={false}
+          autoComplete="off"
+          aria-label={`${i.name} IPv4`}
+          aria-invalid={err ? true : undefined}
+          onChange={(e) => setInterfaceIP(node.id, i.name, e.target.value)}
+        />
+      </Field>
+    )
+  }
+  const usedIfaces = d.interfaces.filter((i) => used.has(i.name) || i.ipv4)
+  const emptyIfaces = d.interfaces.filter((i) => !used.has(i.name) && !i.ipv4)
+
   return (
     <div className="inspector-body">
       <div className={`inspector-head kind-${d.kind}`}>
@@ -57,6 +84,15 @@ function NodeInspector({ node, edges, locked }: { node: DeviceNode; edges: Cable
           <div className="muted small">{KIND_LABEL[d.kind]}</div>
         </div>
       </div>
+
+      {hasConsole(d.kind) && (
+        <div className="console-open">
+          <button type="button" className="btn btn-block" disabled={!running} onClick={() => openConsoleFor(node.id)} aria-label="Konsol">
+            ⌨ Konsol
+          </button>
+          {!running && <p className="muted small">Konsol için lab çalışıyor olmalı.</p>}
+        </div>
+      )}
 
       <Field label="Ad" error={nameErr}>
         <input
@@ -75,27 +111,14 @@ function NodeInspector({ node, edges, locked }: { node: DeviceNode; edges: Cable
           <h3 className="section-title">Arayüzler (IPv4)</h3>
           <p className="muted small">Boş bırakın, "dhcp" yazın ya da CIDR girin (10.1.1.10/24).</p>
           <div className="iface-list">
-            {d.interfaces.map((i) => {
-              const err = validateIfaceIP(i.ipv4 ?? '')
-              const p = peer(i.name)
-              return (
-                <Field key={i.name} label={`${i.name}${p ? ` → ${p}` : ''}`} error={err}>
-                  <input
-                    type="text"
-                    className={used.has(i.name) ? 'is-linked' : ''}
-                    value={i.ipv4 ?? ''}
-                    placeholder="boş"
-                    disabled={locked}
-                    spellCheck={false}
-                    autoComplete="off"
-                    aria-label={`${i.name} IPv4`}
-                    aria-invalid={err ? true : undefined}
-                    onChange={(e) => setInterfaceIP(node.id, i.name, e.target.value)}
-                  />
-                </Field>
-              )
-            })}
+            {usedIfaces.map(renderIface)}
           </div>
+          {emptyIfaces.length > 0 && (
+            <details className="advanced empty-ifaces">
+              <summary>+{emptyIfaces.length} boş arayüz</summary>
+              <div className="iface-list">{emptyIfaces.map(renderIface)}</div>
+            </details>
+          )}
           <Field label="Varsayılan ağ geçidi" error={validateGateway(d.config.gateway ?? '')}>
             <input
               type="text"
@@ -203,10 +226,20 @@ export function Inspector() {
   const node = selNodes.length === 1 && selEdges.length === 0 ? selNodes[0] : undefined
   const edge = selEdges.length === 1 && selNodes.length === 0 ? selEdges[0] : undefined
 
+  const open = useUi((s) => s.inspectorOpen)
+  const setOpen = useUi((s) => s.setInspectorOpen)
+
   return (
-    <aside className="inspector" aria-label="Özellikler">
-      <h2 className="panel-title">Özellikler</h2>
-      {locked && <p className="lock-note">Düzenlemek için durdurun.</p>}
+    <aside className={`inspector${open ? ' is-open' : ''}`} aria-label="Özellikler">
+      <div className="panel-head">
+        <h2 className="panel-title">Özellikler</h2>
+        {/* Yalnızca dar ekranda görünür: alt sayfayı aç/kapat. */}
+        <button type="button" className="sheet-toggle" aria-expanded={open} aria-label={open ? 'Özellikleri katla' : 'Özellikleri aç'} onClick={() => setOpen(!open)}>
+          {open ? '▾' : '▴'}
+        </button>
+      </div>
+      {locked && <span className="readonly-tag">Çalışırken salt okunur</span>}
+      <div className="inspector-scroll">
       {node ? (
         <NodeInspector key={node.id} node={node} edges={edges} locked={locked} />
       ) : edge ? (
@@ -220,6 +253,7 @@ export function Inspector() {
           <p className="muted small">Kablo çekmek için cihazın sağındaki noktadan başka bir cihaza sürükleyin.</p>
         </div>
       )}
+      </div>
     </aside>
   )
 }

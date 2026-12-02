@@ -20,13 +20,46 @@ function apply(t: Theme): void {
 interface UiState {
   theme: Theme
   toggleTheme: () => void
-  /** Alt panel (Paket İzi / Konsol) — Adım 8'e kadar gizli. */
+  /** Alt panel (Paket İzi / Konsol): açık (içerik görünür) ya da katlı (yalnız sekme çubuğu). */
   bottomPanelOpen: boolean
   setBottomPanelOpen: (v: boolean) => void
+  bottomHeight: number
+  setBottomHeight: (h: number) => void
+  /** Etkin alt panel sekmesi: 'trace' ya da konsol anahtarı. */
+  bottomTab: string
+  setBottomTab: (t: string) => void
+  consoles: ConsoleTab[]
+  /** Düğüm için konsol sekmesi açar (varsa ona geçer) ve paneli açar. */
+  openConsole: (nodeId: string, name: string) => void
+  closeConsole: (key: string) => void
+  clearConsoles: () => void
+  /** Dar ekranda sağ panel (alt sayfa) açık mı. */
+  inspectorOpen: boolean
+  setInspectorOpen: (v: boolean) => void
   toast: { text: string; kind: 'error' | 'info' } | null
   showToast: (text: string, kind?: 'error' | 'info') => void
   clearToast: () => void
 }
+
+export interface ConsoleTab {
+  key: string
+  nodeId: string
+  name: string
+}
+
+const HKEY = 'netlab-bottom-h'
+export const BOTTOM_MIN = 120
+function readHeight(): number {
+  try {
+    const v = Number(localStorage.getItem(HKEY))
+    if (v >= BOTTOM_MIN && v <= 2000) return v
+  } catch {
+    /* yok say */
+  }
+  return 280
+}
+
+let consoleSeq = 0
 
 export const useUi = create<UiState>((set, get) => ({
   theme: readTheme(),
@@ -42,6 +75,36 @@ export const useUi = create<UiState>((set, get) => ({
   },
   bottomPanelOpen: false,
   setBottomPanelOpen: (bottomPanelOpen) => set({ bottomPanelOpen }),
+  bottomHeight: readHeight(),
+  setBottomHeight: (h) => {
+    const bottomHeight = Math.max(BOTTOM_MIN, Math.round(h))
+    try {
+      localStorage.setItem(HKEY, String(bottomHeight))
+    } catch {
+      /* yok say */
+    }
+    set({ bottomHeight })
+  },
+  bottomTab: 'trace',
+  setBottomTab: (bottomTab) => set({ bottomTab }),
+  consoles: [],
+  openConsole: (nodeId, name) => {
+    const ex = get().consoles.find((c) => c.nodeId === nodeId)
+    if (ex) {
+      set({ bottomTab: ex.key, bottomPanelOpen: true })
+      return
+    }
+    const key = `console-${++consoleSeq}`
+    set((s) => ({ consoles: [...s.consoles, { key, nodeId, name }], bottomTab: key, bottomPanelOpen: true }))
+  },
+  closeConsole: (key) =>
+    set((s) => ({
+      consoles: s.consoles.filter((c) => c.key !== key),
+      bottomTab: s.bottomTab === key ? 'trace' : s.bottomTab,
+    })),
+  clearConsoles: () => set({ consoles: [], bottomTab: 'trace' }),
+  inspectorOpen: false,
+  setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),
   toast: null,
   showToast: (text, kind = 'error') => set({ toast: { text, kind } }),
   clearToast: () => set({ toast: null }),

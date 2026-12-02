@@ -3,12 +3,8 @@ import { useShallow } from 'zustand/react/shallow'
 import { BaseEdge, EdgeLabelRenderer, useInternalNode, type EdgeProps } from '@xyflow/react'
 import type { CableEdge as CableEdgeT } from '../model/flow'
 import { useEditor } from '../store/editor'
+import { cableGeometry } from '../model/cable'
 import { NODE_CENTER } from './DeviceNode'
-
-/** Kablonun düğüm merkezinden itibaren kesildiği yarıçap (ikon kenarı). */
-const TRIM = 36
-/** Arayüz etiketinin düğüm merkezine uzaklığı. */
-const LABEL_DIST = 56
 
 function centerOf(n: { internals: { positionAbsolute: { x: number; y: number } } }): { x: number; y: number } {
   return { x: n.internals.positionAbsolute.x + NODE_CENTER.x, y: n.internals.positionAbsolute.y + NODE_CENTER.y }
@@ -28,33 +24,8 @@ function CableEdgeView({ id, source, target, data, selected }: EdgeProps<CableEd
 
   const a = centerOf(sn)
   const b = centerOf(tn)
-  const dx = b.x - a.x
-  const dy = b.y - a.y
-  const len = Math.hypot(dx, dy) || 1
-  const ux = dx / len
-  const uy = dy / len
-  const nx = -uy
-  const ny = ux
-
   const idx = siblings.indexOf(id)
-  const count = siblings.length
-  // Tek kablo: hafif (yaklaşık 4%) eğim; çoklu: kardeşler arasında dağılır.
-  const bend = count > 1 ? (idx - (count - 1) / 2) * 46 : Math.min(len * 0.04, 14)
-  // Eğri ortasını yönün tersine çevirmemek için (a<->b sırası farklı olabilir) işareti sabitle.
-  const sign = source < target ? 1 : -1
-  const cx = (a.x + b.x) / 2 + nx * bend * sign
-  const cy = (a.y + b.y) / 2 + ny * bend * sign
-
-  // Uç noktalar: merkezden kontrol noktasına doğru TRIM kadar içeride.
-  const dirA = unit(cx - a.x, cy - a.y)
-  const dirB = unit(cx - b.x, cy - b.y)
-  const p0 = { x: a.x + dirA.x * TRIM, y: a.y + dirA.y * TRIM }
-  const p1 = { x: b.x + dirB.x * TRIM, y: b.y + dirB.y * TRIM }
-  const path = `M ${p0.x} ${p0.y} Q ${cx} ${cy} ${p1.x} ${p1.y}`
-
-  const la = { x: a.x + dirA.x * LABEL_DIST, y: a.y + dirA.y * LABEL_DIST }
-  const lb = { x: b.x + dirB.x * LABEL_DIST, y: b.y + dirB.y * LABEL_DIST }
-  const tooClose = len < LABEL_DIST * 2 + 20
+  const { path, la, lb, tooClose } = cableGeometry(a, b, idx, siblings.length, source < target ? 1 : -1)
 
   return (
     <>
@@ -71,11 +42,6 @@ function CableEdgeView({ id, source, target, data, selected }: EdgeProps<CableEd
       )}
     </>
   )
-}
-
-function unit(x: number, y: number): { x: number; y: number } {
-  const l = Math.hypot(x, y) || 1
-  return { x: x / l, y: y / l }
 }
 
 export const CableEdgeComponent = memo(CableEdgeView)

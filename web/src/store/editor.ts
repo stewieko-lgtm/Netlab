@@ -100,8 +100,7 @@ export const useEditor = create<EditorState>((set, get) => ({
       dirty: false,
       conflict: false,
       saving: false,
-      runtime: emptyRuntime(),
-      warningsDismissed: false,
+      // runtime burada sıfırlanmaz: WS durum mesajı yüklemeden önce gelmiş olabilir (reset() zaten çıkışta sıfırlar).
     })
   },
 
