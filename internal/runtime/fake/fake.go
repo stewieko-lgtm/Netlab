@@ -191,6 +191,21 @@ func (r *Runtime) List(ctx context.Context, labID string) ([]rt.Handle, error) {
 	return out, nil
 }
 
+// ListAll tüm sahte düğümleri döner.
+func (r *Runtime) ListAll(ctx context.Context) ([]rt.Handle, error) {
+	err := r.begin(Call{Method: "ListAll"})
+	defer r.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	var out []rt.Handle
+	for _, n := range r.nodes {
+		out = append(out, n.h)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
 // SetExecFunc ExecFunc'ı eşzamanlılık güvenli biçimde değiştirir.
 func (r *Runtime) SetExecFunc(f ExecFunc) {
 	r.mu.Lock()

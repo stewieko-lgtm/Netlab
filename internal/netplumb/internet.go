@@ -231,7 +231,10 @@ func dhcpRange(p netip.Prefix) (start, end netip.Addr, mask string, err error) {
 	n := uint32(base[0])<<24 | uint32(base[1])<<16 | uint32(base[2])<<8 | uint32(base[3])
 	size := uint32(1) << (32 - p.Bits())
 	first, last := n+2, n+size-2 // .1 gateway; son adres yayın
-	if size > 32 {
+	switch {
+	case size >= 256: // .100-.199: düşük adresler statik atamalara (ör. .10) kalır
+		first, last = n+100, n+199
+	case size > 32:
 		first = n + 10
 	}
 	toAddr := func(v uint32) netip.Addr {

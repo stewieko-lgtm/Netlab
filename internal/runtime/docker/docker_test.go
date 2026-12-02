@@ -334,6 +334,23 @@ func TestList(t *testing.T) {
 	}
 }
 
+func TestListAll(t *testing.T) {
+	r, f := newFake(t, func(w http.ResponseWriter, req *http.Request, b []byte) {
+		jsonOK(w, 200, []map[string]any{
+			{"Id": "i1", "Labels": map[string]string{"netlab.lab": "A", "netlab.node": "pc1"}},
+			{"Id": "i2", "Labels": map[string]string{"netlab.lab": "B", "netlab.node": "pc1"}},
+		})
+	})
+	hs, err := r.ListAll(context.Background())
+	if err != nil || len(hs) != 2 || hs[0].LabID != "A" || hs[1].LabID != "B" {
+		t.Fatalf("%+v %v", hs, err)
+	}
+	rq := f.last(t, "/containers/json")
+	if !strings.Contains(rq.RawQuery, "netlab.lab%22%5D") || strings.Contains(rq.RawQuery, "%3D") {
+		t.Errorf("sorgu yalnızca etiket anahtarını filtrelemeli: %s", rq.RawQuery)
+	}
+}
+
 func TestDaemonDown(t *testing.T) {
 	r := New(filepath.Join(t.TempDir(), "yok.sock"))
 	if err := r.Ping(context.Background()); err == nil {

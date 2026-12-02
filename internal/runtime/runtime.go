@@ -67,6 +67,10 @@ type Runtime interface {
 	AttachPTY(ctx context.Context, h Handle, cmd []string) (PTY, error)
 	// List bu runtime'ın labID'ye ait düğümlerini döner (artık temizliği için).
 	List(ctx context.Context, labID string) ([]Handle, error)
+	// ListAll bu runtime'ın netlab tarafından yönetilen TÜM düğümlerini (hangi
+	// lab'a ait olursa olsun) döner; süreç yeniden başlayınca Cleanup için.
+	// Handle.LabID bilinmiyorsa (netnsrt: yalnızca ad kalır) boş olabilir.
+	ListAll(ctx context.Context) ([]Handle, error)
 }
 
 var (
