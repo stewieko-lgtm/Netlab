@@ -12,6 +12,9 @@ import (
 // NamePrefix tüm netlab kaynaklarının ortak önekidir.
 const NamePrefix = "nl"
 
+// minPrefixLen Namer.Prefix() uzunluğudur ("nl" + 8 hex); Teardown alt sınırı.
+const minPrefixLen = len(NamePrefix) + 8
+
 // Linux arayüz adı üst sınırı (IFNAMSIZ-1).
 const maxIfName = 15
 

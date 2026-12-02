@@ -278,6 +278,7 @@ func forceDockerLikeFirewall(t *testing.T) bool {
 		}
 	}
 	createdChain := false
+	createdFilter := exec.Command("nft", "list", "table", "ip", "filter").Run() != nil
 	if exec.Command("iptables", "-n", "-L", "DOCKER-USER").Run() != nil {
 		if exec.Command("iptables", "-N", "DOCKER-USER").Run() != nil {
 			return false
@@ -293,6 +294,12 @@ func forceDockerLikeFirewall(t *testing.T) bool {
 	}
 	t.Cleanup(func() {
 		_ = exec.Command("iptables", "-P", "FORWARD", policy).Run()
+		defer func() {
+			// iptables-nft test sırasında "ip filter" tablosunu oluşturduysa artığı sil.
+			if createdFilter {
+				_ = exec.Command("nft", "delete", "table", "ip", "filter").Run()
+			}
+		}()
 		if createdChain {
 			_ = exec.Command("iptables", "-D", "FORWARD", "-j", "DOCKER-USER").Run()
 			_ = exec.Command("iptables", "-F", "DOCKER-USER").Run()

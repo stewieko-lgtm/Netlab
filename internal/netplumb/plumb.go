@@ -239,11 +239,17 @@ func UplinkInterface() (string, error) {
 // Teardown host netns'te prefix ile başlayan tüm link/bridge'leri siler; comment'i
 // prefix ile başlayan nft kurallarını ve DOCKER-USER kurallarını kaldırır
 // (netlab tablosunda kural kalmazsa tablo da silinir). ip_forward'a dokunmaz:
-// o, InternetHandle.Close ile geri alınır. prefix, güvenlik için NamePrefix ile
-// başlamalı ve geçerli ad karakterlerinden oluşmalıdır.
+// o, InternetHandle.Close ile geri alınır. Close çağrılmadan Teardown
+// ip_forward'ı geri yüklemez; normal akış Close -> Teardown'dır.
+// prefix, güvenlik için NamePrefix ile başlamalı, geçerli ad karakterlerinden
+// oluşmalı ve en az Namer.Prefix() uzunluğunda (minPrefixLen) olmalıdır; böylece
+// "nl" gibi kısa bir önek başka lab'ların kaynaklarını silemez.
 func Teardown(prefix string) error {
 	if !strings.HasPrefix(prefix, NamePrefix) || !nameRe.MatchString(prefix) {
 		return fmt.Errorf("önek %q %q ile başlamalı", prefix, NamePrefix)
+	}
+	if len(prefix) < minPrefixLen {
+		return fmt.Errorf("önek %q çok kısa (en az %d karakter)", prefix, minPrefixLen)
 	}
 	var errs []error
 	links, err := netlink.LinkList()
