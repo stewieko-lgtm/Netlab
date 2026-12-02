@@ -12,6 +12,7 @@ import (
 	"github.com/stewieko-lgtm/netlab/internal/lab/fakeplumb"
 	"github.com/stewieko-lgtm/netlab/internal/model"
 	"github.com/stewieko-lgtm/netlab/internal/runtime/fake"
+	"github.com/vishvananda/netlink"
 )
 
 func loState(id string) lab.LabState {
@@ -184,4 +185,57 @@ func waitFor(t *testing.T, what string, f func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("zaman aşımı: %s", what)
+}
+
+func TestLinkFailureReported(t *testing.T) {
+	needRoot(t)
+	const name = "nltrdum0"
+	la := netlink.NewLinkAttrs()
+	la.Name = name
+	if err := netlink.LinkAdd(&netlink.Veth{LinkAttrs: la, PeerName: "nltrdum1"}); err != nil {
+		t.Skipf("veth çifti oluşturulamadı: %v", err)
+	}
+	defer func() {
+		if l, err := netlink.LinkByName(name); err == nil {
+			netlink.LinkDel(l)
+		}
+	}()
+	st := lab.LabState{ID: "lab-fail", Status: lab.StatusRunning, Links: map[string]lab.LinkState{
+		"l1": {
+			Endpoints: [2]lab.LinkEndpoint{
+				{NodeID: "a", Interface: name, NetnsPath: lab.HostNetns, Ifname: name},
+				{NodeID: "b", Interface: "x", NetnsPath: lab.HostNetns, Ifname: "x"},
+			},
+			Capture: lab.Capture{Netns: lab.HostNetns, Ifname: name},
+		},
+	}}
+	tr := New()
+	defer tr.Close()
+	sch, scancel := tr.SubscribeStatus()
+	defer scancel()
+	if err := tr.Start(context.Background(), st); err != nil {
+		t.Skipf("AF_PACKET açılamadı: %v", err)
+	}
+	if !tr.Running("lab-fail") || tr.LastError("lab-fail") != nil {
+		t.Fatal("başlangıçta Running ve hatasız olmalı")
+	}
+	l, _ := netlink.LinkByName(name)
+	if err := netlink.LinkDel(l); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-sch:
+		if ev.LabID != "lab-fail" || ev.LinkID != "l1" || ev.Error == "" {
+			t.Errorf("durum olayı: %+v", ev)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("link hatası bildirilmedi")
+	}
+	if tr.Running("lab-fail") {
+		t.Error("link hatasından sonra Running true")
+	}
+	if tr.LastError("lab-fail") == nil || tr.LinkErrors("lab-fail")["l1"] == nil {
+		t.Error("LastError/LinkErrors hatayı yansıtmalı")
+	}
+	tr.Stop("lab-fail")
 }

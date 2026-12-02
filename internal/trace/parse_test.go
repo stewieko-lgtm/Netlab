@@ -279,3 +279,29 @@ func TestBPFProgram(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSession(t *testing.T) {
+	const want = "10.1.1.10>10.1.2.10"
+	// echo isteği ve yanıtı
+	req := mustParse(t, eth(ipv4("10.1.1.10", "10.1.2.10", 1, 64, echo(8, 5, 1))))
+	rep := mustParse(t, eth(ipv4("10.1.2.10", "10.1.1.10", 1, 63, echo(0, 5, 1))))
+	if req.Session != want || rep.Session != want {
+		t.Errorf("echo session: %q %q, beklenen %q", req.Session, rep.Session, want)
+	}
+	// UDP probe + time-exceeded (iç pakete göre) + dest-unreachable
+	probe := ipv4("10.1.1.10", "10.1.2.10", 17, 1, udp(40000, 33436))
+	pe := mustParse(t, eth(probe))
+	te := mustParse(t, eth(ipv4("10.1.1.1", "10.1.1.10", 1, 64, icmp(11, 0, [4]byte{}, probe[:28]))))
+	du := mustParse(t, eth(ipv4("10.1.2.10", "10.1.1.10", 1, 64, icmp(3, 3, [4]byte{}, probe[:28]))))
+	for name, e := range map[string]Event{"probe": pe, "time-exceeded": te, "dest-unreachable": du} {
+		if e.Session != want {
+			t.Errorf("%s session %q, beklenen %q", name, e.Session, want)
+		}
+	}
+	// iç paket echo isteği olan time-exceeded
+	ep := ipv4("10.1.1.10", "10.1.2.10", 1, 1, echo(8, 77, 3))
+	te2 := mustParse(t, eth(ipv4("10.1.1.1", "10.1.1.10", 1, 64, icmp(11, 0, [4]byte{}, ep[:28]))))
+	if te2.Session != want {
+		t.Errorf("time-exceeded(echo) session %q", te2.Session)
+	}
+}

@@ -51,6 +51,11 @@ func flowEcho(requester, target netip.Addr, id uint16) string {
 	return fmt.Sprintf("icmp:%s>%s:%d", requester, target, id)
 }
 
+// session bir ping/traceroute oturumunun anahtarıdır: "<istekçi>><hedef>".
+func session(requester, target netip.Addr) string {
+	return requester.String() + ">" + target.String()
+}
+
 func flowUDP(src, dst netip.Addr, sport uint16) string {
 	return fmt.Sprintf("udp:%s>%s:%d", src, dst, sport)
 }
@@ -76,6 +81,7 @@ func parseFrame(b []byte) (ev Event, ok bool) {
 		ev.Proto, ev.Type = ProtoUDP, TypeUDPProbe
 		ev.ID, ev.Seq = sport, dport
 		ev.Flow = flowUDP(ip.src, ip.dst, sport)
+		ev.Session = session(ip.src, ip.dst)
 		return ev, true
 	case ipProtoICMP:
 		return parseICMP(ev, ip)
@@ -94,11 +100,13 @@ func parseICMP(ev Event, ip ip4) (Event, bool) {
 		ev.Type = TypeEchoRequest
 		ev.ID, ev.Seq = binary.BigEndian.Uint16(p[4:6]), binary.BigEndian.Uint16(p[6:8])
 		ev.Flow = flowEcho(ip.src, ip.dst, ev.ID)
+		ev.Session = session(ip.src, ip.dst)
 		return ev, true
 	case icmpEchoReply:
 		ev.Type = TypeEchoReply
 		ev.ID, ev.Seq = binary.BigEndian.Uint16(p[4:6]), binary.BigEndian.Uint16(p[6:8])
 		ev.Flow = flowEcho(ip.dst, ip.src, ev.ID) // istekte bulunan = yanıtın hedefi
+		ev.Session = session(ip.dst, ip.src)
 		return ev, true
 	case icmpTimeExceeded, icmpDestUnreach:
 		ev.Type = TypeTimeExceeded
@@ -114,16 +122,20 @@ func parseICMP(ev Event, ip ip4) (Event, bool) {
 			sport := binary.BigEndian.Uint16(in.payload[0:2])
 			ev.ID, ev.Seq = sport, binary.BigEndian.Uint16(in.payload[2:4])
 			ev.Flow = flowUDP(in.src, in.dst, sport)
+			ev.Session = session(in.src, in.dst)
 		case ipProtoICMP:
 			id, seq := binary.BigEndian.Uint16(in.payload[4:6]), binary.BigEndian.Uint16(in.payload[6:8])
 			ev.ID, ev.Seq = id, seq
 			if in.payload[0] == icmpEchoReply {
 				ev.Flow = flowEcho(in.dst, in.src, id)
+				ev.Session = session(in.dst, in.src)
 			} else {
 				ev.Flow = flowEcho(in.src, in.dst, id)
+				ev.Session = session(in.src, in.dst)
 			}
 		default:
 			ev.Flow = fmt.Sprintf("ip:%s>%s:%d", in.src, in.dst, in.proto)
+			ev.Session = session(in.src, in.dst)
 		}
 		return ev, true
 	}

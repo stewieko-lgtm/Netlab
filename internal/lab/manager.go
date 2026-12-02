@@ -260,6 +260,12 @@ func (m *Manager) deploy(ctx context.Context, e *entry, topo *model.Topology) er
 		m.setNode(e, n.ID, func(s *NodeState) { s.Status = StatusRunning; s.Bridge = br })
 	}
 
+	if len(bridgeKeys) > 0 {
+		if w := m.pl.FirewallWarning(); w != "" {
+			m.warn(e, "%s", w)
+		}
+	}
+
 	// 5. Linkler.
 	linked := map[model.Endpoint]bool{}
 	for _, l := range topo.Links {
