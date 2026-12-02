@@ -20,7 +20,8 @@ const (
 )
 
 func (s *Server) sign(payload string) string {
-	m := hmac.New(sha256.New, s.o.SessionSecret)
+	_, secret := s.creds()
+	m := hmac.New(sha256.New, secret)
 	m.Write([]byte(payload))
 	return hex.EncodeToString(m.Sum(nil))
 }
@@ -35,7 +36,7 @@ func (s *Server) newToken() (string, time.Time) {
 // validToken imzayı ve süreyi doğrular.
 func (s *Server) validToken(tok string) bool {
 	p, sig, ok := strings.Cut(tok, ".")
-	if !ok || len(s.o.SessionSecret) == 0 {
+	if _, secret := s.creds(); !ok || len(secret) == 0 {
 		return false
 	}
 	if !hmac.Equal([]byte(sig), []byte(s.sign(p))) {
@@ -88,8 +89,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if s.o.PasswordHash == "" ||
-		bcrypt.CompareHashAndPassword([]byte(s.o.PasswordHash), []byte(req.Password)) != nil {
+	hash, _ := s.creds()
+	if hash == "" ||
+		bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)) != nil {
 		writeError(w, http.StatusUnauthorized, "Parola yanlış.")
 		return
 	}

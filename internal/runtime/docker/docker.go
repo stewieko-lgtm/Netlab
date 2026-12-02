@@ -64,6 +64,15 @@ func (r *Runtime) Ping(ctx context.Context) error {
 	return err
 }
 
+// HasImage imajın yerelde olup olmadığını söyler (404 -> false, nil).
+func (r *Runtime) HasImage(ctx context.Context, img string) (bool, error) {
+	_, err := r.c.do(ctx, "GET", "/images/"+img+"/json", nil, nil, nil)
+	if isStatus(err, 404) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func isStatus(err error, codes ...int) bool {
 	var ae *apiError
 	if errors.As(err, &ae) {

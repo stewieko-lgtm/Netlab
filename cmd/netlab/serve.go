@@ -67,6 +67,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		log.Warn("sessionSecret yapılandırmada yok; rastgele üretildi (yeniden başlatınca oturumlar kapanır). `netlab passwd` kalıcı bir anahtar yazar.")
 	}
 
+	creds := newCredentials(*path, cfg, []byte(secret), log)
 	runtimeImpl, err := newRuntime(cfg)
 	if err != nil {
 		fmt.Fprintln(stderr, "Runtime başlatılamadı:", err)
@@ -86,6 +87,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	}
 	st := &store.Store{Dir: cfg.LabsDir()}
 	mgr := lab.New(runtimeImpl, nil, cfg.Uplink)
+	mgr.Log = log
 
 	cctx, ccancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	if err := mgr.Cleanup(cctx); err != nil {
@@ -98,7 +100,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 
 	srv := api.New(api.Options{
 		Store: st, Manager: mgr, Tracer: tr, Runtime: runtimeImpl,
-		PasswordHash: cfg.PasswordHash, SessionSecret: []byte(secret),
+		PasswordHash: cfg.PasswordHash, SessionSecret: []byte(secret), Credentials: creds.Get,
 		DefaultImages: docker.DefaultImages, Logger: log,
 	})
 	ln, err := net.Listen("tcp", cfg.Listen)
@@ -115,6 +117,15 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// SIGHUP: config'teki parola/anahtarı hemen yeniden oku.
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
+	go func() {
+		for range hup {
+			creds.Reload()
+		}
+	}()
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpSrv.Serve(ln) }()
 

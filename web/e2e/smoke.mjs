@@ -17,7 +17,9 @@ const SHOTS = process.env.SHOTS_DIR || path.join(os.tmpdir(), 'netlab-shots')
 const DOC_IMG = path.join(root, 'docs/img/editor.png')
 const PASSWORD = 'duman-testi-123'
 mkdirSync(SHOTS, { recursive: true })
-mkdirSync(path.dirname(DOC_IMG), { recursive: true })
+// README görüntüsü yalnızca README_SHOTS=1 ile (docs/img/editor.png) yeniden üretilir.
+const README_SHOTS = process.env.README_SHOTS === '1'
+if (README_SHOTS) mkdirSync(path.dirname(DOC_IMG), { recursive: true })
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'netlab-e2e-'))
 const bin = path.join(tmp, 'netlab')
@@ -189,19 +191,6 @@ async function main() {
   await page.waitForTimeout(600)
   await shot('07-calisiyor')
 
-  step('Docs ekran görüntüsü (2x)')
-  const ctx2 = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })
-  const p2 = await ctx2.newPage()
-  await p2.goto(base)
-  await p2.getByLabel('Parola').fill(PASSWORD)
-  await p2.getByRole('button', { name: 'Giriş yap' }).click()
-  await p2.getByRole('heading', { name: 'Laboratuvarlar' }).waitFor()
-  await p2.getByRole('button', { name: /labını aç/ }).click()
-  await p2.waitForFunction(() => document.querySelectorAll('.dnode.status-running').length === 3, null, { timeout: 30000 })
-  await p2.waitForTimeout(800)
-  await p2.screenshot({ path: DOC_IMG })
-  await ctx2.close()
-
   step('Açık tema')
   await page.getByRole('button', { name: 'Açık temaya geç' }).click()
   await page.waitForTimeout(300)
@@ -217,6 +206,23 @@ async function main() {
     { timeout: 60000 },
   )
   await shot('09-durdu')
+
+  if (README_SHOTS) {
+    step('Docs ekran görüntüsü (2x, durmuş lab, r1 seçili)')
+    const ctx2 = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })
+    const p2 = await ctx2.newPage()
+    await p2.goto(base)
+    await p2.getByLabel('Parola').fill(PASSWORD)
+    await p2.getByRole('button', { name: 'Giriş yap' }).click()
+    await p2.getByRole('heading', { name: 'Laboratuvarlar' }).waitFor()
+    await p2.getByRole('button', { name: /labını aç/ }).click()
+    await p2.waitForFunction(() => document.querySelectorAll('.dnode.status-stopped').length === 3, null, { timeout: 30000 })
+    await p2.locator('.dnode-name', { hasText: /^r1$/ }).click()
+    await p2.getByLabel('eth1 IPv4').waitFor()
+    await p2.waitForTimeout(800)
+    await p2.screenshot({ path: DOC_IMG })
+    await ctx2.close()
+  }
 
   step('Lab listesi')
   await page.getByRole('button', { name: 'Laboratuvar listesine dön' }).click()

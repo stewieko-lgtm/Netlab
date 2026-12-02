@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/netip"
 	"regexp"
 	"sort"
@@ -41,6 +42,8 @@ type Manager struct {
 	pl     Plumber
 	uplink string
 	hub    *events.Hub[Event]
+	// Log deploy adımlarının süre günlüğüdür (nil ise yazılmaz); New'den sonra atanabilir.
+	Log *slog.Logger
 
 	mu   sync.Mutex // labs haritası ve entry.state
 	labs map[string]*entry
@@ -62,6 +65,14 @@ func New(r rt.Runtime, pl Plumber, uplink string) *Manager {
 		pl = NewPlumber()
 	}
 	return &Manager{rt: r, pl: pl, uplink: uplink, hub: events.NewHub[Event](0), labs: map[string]*entry{}}
+}
+
+// logStep deploy adımını süresiyle günlüğe yazar (slog zaman damgası ekler).
+func (m *Manager) logStep(lab, step string, start time.Time, args ...any) {
+	if m.Log == nil {
+		return
+	}
+	m.Log.Info("deploy: "+step, append([]any{"lab", lab, "sure", time.Since(start).Round(time.Millisecond)}, args...)...)
 }
 
 // Subscribe olay akışına abone olur; cancel kanalı kapatır. Yavaş abone
@@ -237,11 +248,14 @@ func (m *Manager) deploy(ctx context.Context, e *entry, topo *model.Topology) er
 	namer.RegisterAll(netplumb.KindTemp, tempKeys)
 
 	// 3. pc/router düğümleri (paralel).
+	t0 := time.Now()
 	if err := m.startDevices(ctx, e, topo); err != nil {
 		return err
 	}
+	m.logStep(topo.ID, "düğümler hazır", t0)
 
 	// 4. switch ve internet köprüleri.
+	t0 = time.Now()
 	for _, n := range topo.Nodes {
 		if !isBridgeKind(n.Kind) {
 			continue
@@ -260,6 +274,7 @@ func (m *Manager) deploy(ctx context.Context, e *entry, topo *model.Topology) er
 		m.setNode(e, n.ID, func(s *NodeState) { s.Status = StatusRunning; s.Bridge = br })
 	}
 
+	m.logStep(topo.ID, "köprüler hazır", t0, "adet", len(bridgeKeys))
 	if len(bridgeKeys) > 0 {
 		if w := m.pl.FirewallWarning(); w != "" {
 			m.warn(e, "%s", w)
@@ -267,6 +282,7 @@ func (m *Manager) deploy(ctx context.Context, e *entry, topo *model.Topology) er
 	}
 
 	// 5. Linkler.
+	t0 = time.Now()
 	linked := map[model.Endpoint]bool{}
 	for _, l := range topo.Links {
 		ls, err := m.setupLink(e, namer, nodes, l)
@@ -279,8 +295,13 @@ func (m *Manager) deploy(ctx context.Context, e *entry, topo *model.Topology) er
 		m.mu.Unlock()
 	}
 
+	m.logStep(topo.ID, "linkler hazır", t0, "adet", len(topo.Links))
+
 	// 6. IP, yönlendirme, DHCP (düğümler paralel).
-	return m.configureDevices(ctx, e, topo, linked)
+	t0 = time.Now()
+	err := m.configureDevices(ctx, e, topo, linked)
+	m.logStep(topo.ID, "IP/DHCP ayarları bitti", t0)
+	return err
 }
 
 func (m *Manager) startDevices(ctx context.Context, e *entry, topo *model.Topology) error {
@@ -301,11 +322,13 @@ func (m *Manager) startDevices(ctx context.Context, e *entry, topo *model.Topolo
 				mu.Unlock()
 			}
 			m.setNode(e, n.ID, func(s *NodeState) { s.Status = StatusDeploying })
+			tn := time.Now()
 			h, err := m.rt.Create(ctx, rt.NodeSpec{LabID: topo.ID, NodeID: n.ID, Kind: n.Kind, Image: n.Image, Hostname: n.Name})
 			if err != nil {
 				fail(fmt.Errorf("oluşturulamadı: %w", err))
 				return
 			}
+			m.logStep(topo.ID, "düğüm oluşturuldu", tn, "dugum", n.ID)
 			m.setNode(e, n.ID, func(s *NodeState) { s.Handle = h }) // geri alma için hemen kaydet
 			if err := m.rt.Start(ctx, h); err != nil {
 				fail(fmt.Errorf("başlatılamadı: %w", err))
@@ -317,6 +340,7 @@ func (m *Manager) startDevices(ctx context.Context, e *entry, topo *model.Topolo
 				return
 			}
 			m.setNode(e, n.ID, func(s *NodeState) { s.Status = StatusRunning; s.NetnsPath = p })
+			m.logStep(topo.ID, "düğüm başlatıldı", tn, "dugum", n.ID)
 		}()
 	}
 	wg.Wait()
@@ -419,6 +443,8 @@ func (m *Manager) configureDevices(ctx context.Context, e *entry, topo *model.To
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			tn := time.Now()
+			defer func() { m.logStep(topo.ID, "düğüm yapılandırıldı", tn, "dugum", n.ID) }()
 			if err := m.configureDevice(ctx, e, n, linked); err != nil {
 				mu.Lock()
 				errs = append(errs, fmt.Errorf("düğüm %s: %w", n.ID, err))
