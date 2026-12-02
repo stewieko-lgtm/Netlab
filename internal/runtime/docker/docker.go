@@ -130,10 +130,25 @@ func (r *Runtime) Create(ctx context.Context, spec rt.NodeSpec) (rt.Handle, erro
 	}
 	var resp struct{ Id string }
 	_, err := r.c.do(ctx, "POST", "/containers/create", url.Values{"name": {containerName(spec.LabID, spec.NodeID)}}, req, &resp)
+	if isStatus(err, 404) { // create'te 404: imaj yerelde yok
+		return rt.Handle{}, imageNotFound(img, err)
+	}
 	if err != nil {
 		return rt.Handle{}, fmt.Errorf("konteyner oluşturulamadı: %w", err)
 	}
 	return rt.Handle{LabID: spec.LabID, NodeID: spec.NodeID, ID: resp.Id}, nil
+}
+
+// imageNotFound eksik imaj için açık, Türkçe bir hata üretir.
+func imageNotFound(img string, cause error) error {
+	hint := "`docker pull " + img + "` ile çekin ya da imajı derleyin"
+	for _, d := range DefaultImages {
+		if d == img {
+			hint = "`images/build.sh` çalıştırın"
+			break
+		}
+	}
+	return fmt.Errorf("%s imajı bulunamadı — %s: %w (%v)", img, hint, rt.ErrImageNotFound, cause)
 }
 
 func notFound(err error) error {

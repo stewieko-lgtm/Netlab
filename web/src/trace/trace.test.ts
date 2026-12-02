@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TraceEvent } from '../api/types'
 import { freePosition } from '../model/place'
 import { appendManyLimited } from '../store/trace'
@@ -118,6 +118,85 @@ describe('oturum gruplama', () => {
   })
 })
 
+describe('traceroute yol senaryoları', () => {
+  const U = 'udp:10.1.1.10>10.9.9.10:40000'
+  // Zaman damgası: mikro saniye cinsinden, nanosaniye hassasiyetli.
+  const at = (us: number) => `2026-01-01T10:00:00.${String(Math.round(us * 1000)).padStart(9, '0')}Z`
+  const tr = (us: number, type: TraceEvent['type'], from: string, to: string, linkId: string, src: string, ttl: number) =>
+    ev({ type, from, to, linkId, src, dst: type === 'udp-probe' ? '10.9.9.10' : '10.1.1.10', ttl, time: at(us), flow: U, session: '10.1.1.10>10.9.9.10', seq: 33434 })
+  const nm = (id: string) => id
+
+  it('pc1–sw1–r1–pc2: anahtar yola girmez, yanıtlar birden çok linkte görünür', () => {
+    const P = '10.1.1.10'
+    const list = [
+      // TTL 1: r1 süreyi doldurur; yanıt sw1 üzerinden döner.
+      tr(0, 'udp-probe', 'pc1', 'sw1', 'l1', P, 1),
+      tr(40, 'udp-probe', 'sw1', 'r1', 'l2', P, 1),
+      tr(95, 'time-exceeded', 'r1', 'sw1', 'l2', '10.1.1.1', 64),
+      tr(130, 'time-exceeded', 'sw1', 'pc1', 'l1', '10.1.1.1', 64),
+      // TTL 2: pc2 portu kapalı, ulaşılamaz üretir.
+      tr(1200, 'udp-probe', 'pc1', 'sw1', 'l1', P, 2),
+      tr(1240, 'udp-probe', 'sw1', 'r1', 'l2', P, 2),
+      tr(1290, 'udp-probe', 'r1', 'pc2', 'l3', P, 1),
+      tr(1350, 'dest-unreachable', 'pc2', 'r1', 'l3', '10.1.2.10', 64),
+      tr(1400, 'dest-unreachable', 'r1', 'sw1', 'l2', '10.1.2.10', 63),
+      tr(1445, 'dest-unreachable', 'sw1', 'pc1', 'l1', '10.1.2.10', 63),
+    ]
+    const [s] = groupSessions(list)
+    expect(s?.kind).toBe('traceroute')
+    expect(s?.path).toEqual(['pc1', 'r1', 'pc2'])
+    expect(s?.path).not.toContain('sw1')
+    expect(s?.hops).toBe(2)
+    expect(pathSummary(s!, nm)).toBe('pc1 → r1 → pc2 (2 hop)')
+  })
+
+  it('pc1–r1–r2–pc2: iki yönlendirici, 3 hop', () => {
+    const P = '10.1.1.10'
+    const list = [
+      tr(0, 'udp-probe', 'pc1', 'r1', 'l1', P, 1),
+      tr(60, 'time-exceeded', 'r1', 'pc1', 'l1', '10.1.1.1', 64),
+      tr(1100, 'udp-probe', 'pc1', 'r1', 'l1', P, 2),
+      tr(1150, 'udp-probe', 'r1', 'r2', 'l2', P, 1),
+      tr(1210, 'time-exceeded', 'r2', 'r1', 'l2', '10.1.12.2', 64),
+      tr(1255, 'time-exceeded', 'r1', 'pc1', 'l1', '10.1.12.2', 63),
+      tr(2300, 'udp-probe', 'pc1', 'r1', 'l1', P, 3),
+      tr(2340, 'udp-probe', 'r1', 'r2', 'l2', P, 2),
+      tr(2385, 'udp-probe', 'r2', 'pc2', 'l3', P, 1),
+      tr(2450, 'dest-unreachable', 'pc2', 'r2', 'l3', '10.1.3.10', 64),
+      tr(2490, 'dest-unreachable', 'r2', 'r1', 'l2', '10.1.3.10', 63),
+      tr(2530, 'dest-unreachable', 'r1', 'pc1', 'l1', '10.1.3.10', 62),
+    ]
+    // Geliş sırası karışık olsa da (farklı link soketleri) sonuç aynıdır.
+    const [s] = groupSessions([...list].reverse())
+    expect(s?.path).toEqual(['pc1', 'r1', 'r2', 'pc2'])
+    expect(s?.hops).toBe(3)
+    expect(pathSummary(s!, nm)).toBe('pc1 → r1 → r2 → pc2 (3 hop)')
+    expect(sessionTitle(s!, nm)).toBe('pc1 → pc2 traceroute')
+  })
+
+  it('hedefe ulaşılamayan traceroute: yalnızca time-exceeded, son hop yok', () => {
+    const P = '10.1.1.10'
+    const list = [
+      tr(0, 'udp-probe', 'pc1', 'r1', 'l1', P, 1),
+      tr(60, 'time-exceeded', 'r1', 'pc1', 'l1', '10.1.1.1', 64),
+      tr(1100, 'udp-probe', 'pc1', 'r1', 'l1', P, 2),
+      tr(1150, 'udp-probe', 'r1', 'r2', 'l2', P, 1),
+      tr(1210, 'time-exceeded', 'r2', 'r1', 'l2', '10.1.12.2', 64),
+      tr(1255, 'time-exceeded', 'r1', 'pc1', 'l1', '10.1.12.2', 63),
+      // TTL 3: r2'den sonra yanıt gelmez (pc2 kapalı / yol yok).
+      tr(2300, 'udp-probe', 'pc1', 'r1', 'l1', P, 3),
+      tr(2340, 'udp-probe', 'r1', 'r2', 'l2', P, 2),
+      tr(2385, 'udp-probe', 'r2', 'pc2', 'l3', P, 1),
+    ]
+    const [s] = groupSessions(list)
+    expect(s?.events.some((e) => e.type === 'dest-unreachable')).toBe(false)
+    expect(s?.path).toEqual(['pc1', 'r1', 'r2'])
+    expect(s?.hops).toBe(2)
+    expect(s?.path).not.toContain('pc2')
+    expect(pathSummary(s!, nm)).toBe('pc1 → r1 → r2 (2 hop)')
+  })
+})
+
 describe('Player: tampon, sıra ve kuyruk', () => {
   const T = (us: number) => `2026-01-01T10:00:00.${String(us * 1000).padStart(9, '0')}Z`
   it('tampon süresi dolmadan başlamaz; olaylar time sırasıyla ve ardışık oynar', () => {
@@ -229,6 +308,44 @@ describe('Player: tampon, sıra ve kuyruk', () => {
     p.clearPending()
     p.tick(150 + 450, 1)
     expect(p.active).toHaveLength(0)
+  })
+})
+
+describe('Player: oturum temizliği', () => {
+  afterEach(() => vi.useRealTimers())
+  it('döngü durduktan sonra da süresi dolan boş oturum kayıtları zamanlayıcıyla silinir', () => {
+    vi.useFakeTimers()
+    let clock = 0
+    const p = new Player({ clock: () => clock })
+    p.ingest(ev({ type: 'echo-request', from: 'pc1', to: 'r1' }), 0)
+    // rAF döngüsü: tampon boşalır, paket oynar, hepsi biter (tick artık false döner ve döngü durur).
+    let now = 150
+    p.tick(now, 1)
+    now += 450
+    p.tick(now, 1)
+    now += 2000
+    expect(p.tick(now, 1)).toBe(false)
+    expect(p.sessionCount).toBe(1) // tick içinde silinmedi: lastSeen yakın
+    // Döngü durdu; yalnızca zamanlayıcı çalışır.
+    clock = now + 20000
+    vi.advanceTimersByTime(16100)
+    expect(p.sessionCount).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+  it('yeni iş gelince bekleyen temizlik iptal olur, reset zamanlayıcıyı temizler', () => {
+    vi.useFakeTimers()
+    const p = new Player({ clock: () => 0 })
+    p.ingest(ev({ type: 'echo-request', from: 'pc1', to: 'r1' }), 0)
+    p.tick(150, 1)
+    p.tick(5000, 1)
+    expect(vi.getTimerCount()).toBe(1)
+    p.ingest(ev({ type: 'echo-request', from: 'pc1', to: 'r1' }), 5100)
+    p.tick(5300, 1) // meşgul: zamanlayıcı kalkar
+    expect(vi.getTimerCount()).toBe(0)
+    p.tick(9000, 1)
+    p.reset()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(p.sessionCount).toBe(0)
   })
 })
 

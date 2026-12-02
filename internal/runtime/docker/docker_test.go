@@ -158,6 +158,24 @@ func TestCreateImageAndKinds(t *testing.T) {
 	}
 }
 
+func TestCreateImageMissing(t *testing.T) {
+	r, _ := newFake(t, func(w http.ResponseWriter, req *http.Request, b []byte) {
+		jsonOK(w, 404, map[string]string{"message": "No such image: netlab/frr-router:latest"})
+	})
+	_, err := r.Create(context.Background(), rt.NodeSpec{LabID: "l", NodeID: "r1", Kind: model.KindRouter})
+	if !errors.Is(err, rt.ErrImageNotFound) {
+		t.Fatalf("ErrImageNotFound bekleniyordu: %v", err)
+	}
+	want := "netlab/frr-router:latest imajı bulunamadı — `images/build.sh` çalıştırın"
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("mesaj %q içermeli: %v", want, err)
+	}
+	_, err = r.Create(context.Background(), rt.NodeSpec{LabID: "l", NodeID: "p", Kind: model.KindPC, Image: "x/y:1"})
+	if err == nil || !strings.Contains(err.Error(), "x/y:1 imajı bulunamadı") || strings.Contains(err.Error(), "build.sh") {
+		t.Errorf("özel imaj için docker pull ipucu bekleniyordu: %v", err)
+	}
+}
+
 func TestStartStopRemove(t *testing.T) {
 	r, f := newFake(t, func(w http.ResponseWriter, req *http.Request, b []byte) {
 		switch {

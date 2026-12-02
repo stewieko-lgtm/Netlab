@@ -16,6 +16,9 @@ const COLORS: Record<TraceType, string> = {
   'udp-probe': '#7dd3fc',
 }
 
+/** Paket merkezinin kablo uçlarından (ikon kenarı) uzaklığı (px). */
+const END_INSET = 12
+
 function Shape({ type }: { type: TraceType }) {
   const fill = COLORS[type]
   const common = { fill, stroke: '#ffffff', strokeWidth: 1.6 }
@@ -119,7 +122,8 @@ export function PacketLayer() {
   return (
     <>
       <ViewportPortal>
-        <svg className="packet-layer" width={1} height={1} style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }} data-testid="packet-layer">
+        {/* Parıltı kablo katmanında (etiketlerin ve düğümlerin altında) çizilir. */}
+        <svg className="packet-glow" width={1} height={1} style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }} data-testid="glow-layer">
           {player.glows.map((gl) => {
             const r = geo(gl.linkId)
             if (!r) return null
@@ -137,12 +141,18 @@ export function PacketLayer() {
               />
             )
           })}
+        </svg>
+        <svg className="packet-layer" width={1} height={1} style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }} data-testid="packet-layer">
           {!reduced &&
             player.active.map((p) => {
               const r = geo(p.ev.linkId)
               if (!r) return null
               const t = progress(p, now)
-              const pos = pointAt(r.g, p.ev.from === r.source ? t : 1 - t)
+              // Paket ikonun içine girmesin: yol uçlarından şekil yarıçapı kadar içeride başlar/biter.
+              const span = Math.hypot(r.g.p1.x - r.g.p0.x, r.g.p1.y - r.g.p0.y) || 1
+              const m = Math.min(0.4, END_INSET / span)
+              const tt = m + t * (1 - 2 * m)
+              const pos = pointAt(r.g, p.ev.from === r.source ? tt : 1 - tt)
               return (
                 <g key={p.uid} transform={`translate(${pos.x} ${pos.y})`} data-testid="packet" data-type={p.ev.type} data-seq={p.ev.seq}>
                   <Shape type={p.ev.type} />

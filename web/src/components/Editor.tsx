@@ -22,7 +22,7 @@ import { isLocked, useEditor } from '../store/editor'
 import { useTrace } from '../store/trace'
 import { clearTrace, ingestTrace } from '../trace/engine'
 import { freePosition } from '../model/place'
-import { useUi } from '../store/ui'
+import { isNarrow, useUi } from '../store/ui'
 import { Banners } from './Banners'
 import { BottomPanel } from './BottomPanel'
 import { CableEdgeComponent } from './CableEdge'
@@ -80,6 +80,11 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
   // fitView kimliği değişebilir; yükleme efektini tetiklemesin diye ref'te tutulur.
   const fitRef = useRef(fitView)
   fitRef.current = fitView
+  // Kullanıcı görünümü elle değiştirmediği sürece tuval boyutu değişince topoloji yeniden sığdırılır.
+  const autoFit = useRef(true)
+  const refit = useCallback((animate: boolean) => {
+    void fitRef.current({ maxZoom: 1, minZoom: isNarrow() ? 0.5 : 0.2, padding: isNarrow() ? 0.08 : 0.2, duration: animate ? 250 : 0 })
+  }, [])
   const [pending, setPending] = useState<{ source: string; target: string } | null>(null)
   const [loadError, setLoadError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -92,14 +97,15 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
         useEditor.getState().load(t)
         setLoadError('')
         // Yüklenen topolojiyi görünüme sığdır (yeni cihaz eklenince görünüm kaymasın diye yalnızca burada).
-        if (t.nodes.length > 0) requestAnimationFrame(() => void fitRef.current({ maxZoom: 1, padding: 0.3 }))
+        autoFit.current = true
+        if (t.nodes.length > 0) requestAnimationFrame(() => refit(false))
       })
       .catch((e: unknown) => {
         if (e instanceof ApiError && e.status === 401) return
         setLoadError(e instanceof ApiError && e.status === 404 ? 'Lab bulunamadı.' : e instanceof Error ? e.message : 'Lab yüklenemedi.')
       })
       .finally(() => setLoading(false))
-  }, [labId])
+  }, [labId, refit])
 
   useEffect(() => {
     void load()
@@ -112,6 +118,31 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
       clearTrace()
     }
   }, [labId, load])
+
+  // Alt panel/sayfa açılıp kapanınca ya da pencere boyutu değişince tuval yeniden sığdırılır.
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    let timer: number | undefined
+    let last = ''
+    const ro = new ResizeObserver(() => {
+      const r = el.getBoundingClientRect()
+      const sig = `${Math.round(r.width)}x${Math.round(r.height)}`
+      if (sig === last || r.width < 50 || r.height < 50) return
+      const first = last === ''
+      last = sig
+      if (first || !autoFit.current) return
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        if (useEditor.getState().nodes.length > 0) refit(true)
+      }, 80)
+    })
+    ro.observe(el)
+    return () => {
+      ro.disconnect()
+      window.clearTimeout(timer)
+    }
+  }, [refit])
 
   // Yeni çalıştırmada eski iz olayları temizlenir.
   useEffect(() => {
@@ -216,10 +247,27 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
             snapGrid={[10, 10]}
             selectNodesOnDrag={false}
             connectionRadius={30}
+            // event yalnızca kullanıcı etkileşiminde doludur (fitView/zoom düğmeleri null verir).
+            onMoveStart={(e) => {
+              if (e) autoFit.current = false
+            }}
             aria-label="Topoloji tuvali"
           >
             <Background variant={BackgroundVariant.Dots} gap={22} size={1.6} />
-            <Controls showInteractive={false} aria-label="Yakınlaştırma denetimleri" />
+            <Controls
+              showInteractive={false}
+              aria-label="Yakınlaştırma denetimleri"
+              onZoomIn={() => {
+                autoFit.current = false
+              }}
+              onZoomOut={() => {
+                autoFit.current = false
+              }}
+              onFitView={() => {
+                autoFit.current = true
+                refit(true)
+              }}
+            />
             <PacketLayer />
             <MiniMap position="top-right" pannable zoomable ariaLabel="Mini harita" nodeColor={(n) => KIND_COLOR[(n.data as { kind: Kind }).kind] ?? '#888'} />
             {locked && (

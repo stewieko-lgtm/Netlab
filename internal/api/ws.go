@@ -212,16 +212,22 @@ func (w wsConn) WriteBinary(ctx context.Context, data []byte) error {
 	return w.c.Write(ctx, websocket.MessageBinary, data)
 }
 
-// shellCommand düğüm için konsol komutunu seçer: Config["shell"] varsa o,
-// yoksa varsa /bin/bash, yoksa /bin/sh.
+// shellCommand düğüm için konsol komutunu seçer: Config["shell"] varsa o;
+// yoksa router için vtysh (imajda yoksa bash), diğerlerinde /bin/bash,
+// o da yoksa /bin/sh.
 func shellCommand(n *model.Node) []string {
 	if n != nil {
 		if f := strings.Fields(n.Config["shell"]); len(f) > 0 {
 			return f
 		}
+		if n.Kind == model.KindRouter {
+			return []string{"/bin/sh", "-c", "command -v vtysh >/dev/null 2>&1 && exec vtysh; " + bashOrSh}
+		}
 	}
-	return []string{"/bin/sh", "-c", "[ -x /bin/bash ] && exec /bin/bash; exec /bin/sh"}
+	return []string{"/bin/sh", "-c", bashOrSh}
 }
+
+const bashOrSh = "[ -x /bin/bash ] && exec /bin/bash; exec /bin/sh"
 
 func (s *Server) handleWSConsole(w http.ResponseWriter, r *http.Request) {
 	labID, nodeID := r.PathValue("lab"), r.PathValue("node")

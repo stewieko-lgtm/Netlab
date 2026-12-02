@@ -49,6 +49,11 @@ export interface ConsoleTab {
 
 const HKEY = 'netlab-bottom-h'
 export const BOTTOM_MIN = 120
+/** Dar ekran kırılımı (global.css'teki 760px ile aynı). */
+export const NARROW_PX = 760
+export function isNarrow(): boolean {
+  return window.innerWidth <= NARROW_PX
+}
 function readHeight(): number {
   try {
     const v = Number(localStorage.getItem(HKEY))
@@ -74,7 +79,8 @@ export const useUi = create<UiState>((set, get) => ({
     set({ theme: t })
   },
   bottomPanelOpen: false,
-  setBottomPanelOpen: (bottomPanelOpen) => set({ bottomPanelOpen }),
+  // Dar ekranda alt sayfa ile alt panel aynı anda açık olmaz (tuvale yer kalsın).
+  setBottomPanelOpen: (bottomPanelOpen) => set(bottomPanelOpen && isNarrow() ? { bottomPanelOpen, inspectorOpen: false } : { bottomPanelOpen }),
   bottomHeight: readHeight(),
   setBottomHeight: (h) => {
     const bottomHeight = Math.max(BOTTOM_MIN, Math.round(h))
@@ -91,11 +97,11 @@ export const useUi = create<UiState>((set, get) => ({
   openConsole: (nodeId, name) => {
     const ex = get().consoles.find((c) => c.nodeId === nodeId)
     if (ex) {
-      set({ bottomTab: ex.key, bottomPanelOpen: true })
+      set({ bottomTab: ex.key, bottomPanelOpen: true, ...(isNarrow() ? { inspectorOpen: false } : {}) })
       return
     }
     const key = `console-${++consoleSeq}`
-    set((s) => ({ consoles: [...s.consoles, { key, nodeId, name }], bottomTab: key, bottomPanelOpen: true }))
+    set((s) => ({ consoles: [...s.consoles, { key, nodeId, name }], bottomTab: key, bottomPanelOpen: true, ...(isNarrow() ? { inspectorOpen: false } : {}) }))
   },
   closeConsole: (key) =>
     set((s) => ({
@@ -104,7 +110,7 @@ export const useUi = create<UiState>((set, get) => ({
     })),
   clearConsoles: () => set({ consoles: [], bottomTab: 'trace' }),
   inspectorOpen: false,
-  setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),
+  setInspectorOpen: (inspectorOpen) => set(inspectorOpen && isNarrow() ? { inspectorOpen, bottomPanelOpen: false } : { inspectorOpen }),
   toast: null,
   showToast: (text, kind = 'error') => set({ toast: { text, kind } }),
   clearToast: () => set({ toast: null }),

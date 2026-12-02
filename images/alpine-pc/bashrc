@@ -1,0 +1,8 @@
+# NetLab PC kabuk ayarları
+case $- in *i*) ;; *) return ;; esac
+PS1='\h:\w# '
+export PS1
+alias ll='ls -l'
+alias la='ls -la'
+# Karşılama iletisi (her yeni konsol oturumunda bir kez)
+[ -f /etc/motd ] && cat /etc/motd
