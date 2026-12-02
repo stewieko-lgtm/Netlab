@@ -50,6 +50,9 @@ type entry struct {
 	op    sync.Mutex // Deploy/Destroy sıralaması
 	state LabState   // Manager.mu ile korunur
 	inets []io.Closer
+	// cancel sürmekte olan Deploy'un bağlamını iptal eder (Manager.mu ile korunur);
+	// Deploy yokken nil'dir.
+	cancel context.CancelFunc
 }
 
 // New Manager döner. pl nil ise gerçek netplumb kullanılır; uplink boşsa
@@ -158,10 +161,19 @@ func (m *Manager) Deploy(ctx context.Context, topo *model.Topology) error {
 	for _, n := range topo.Nodes {
 		e.state.Nodes[n.ID] = NodeState{Kind: n.Kind, Status: StatusPending}
 	}
+	// Destroy sürmekte olan Deploy'u iptal edebilsin diye bağlamı saklanır.
+	dctx, dcancel := context.WithCancel(ctx)
+	e.cancel = dcancel
 	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		e.cancel = nil
+		m.mu.Unlock()
+		dcancel()
+	}()
 	m.setLab(e, StatusDeploying, "")
 
-	if err := m.deploy(ctx, e, topo); err != nil {
+	if err := m.deploy(dctx, e, topo); err != nil {
 		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 		defer cancel()
 		rbErr := m.destroyLocked(bg, e, topo.ID, true)
@@ -483,11 +495,18 @@ var (
 
 // Destroy lab'ı yıkar; idempotenttir (bilinmeyen/yıkılmış lab için de
 // artık kaynakları temizler). Kısmi hatalarda devam edip hataları birleştirir.
+// Lab için sürmekte olan bir Deploy varsa önce onun bağlamı iptal edilir
+// (Deploy hata ile döner ve kendi geri almasını yapar), sonra sıra beklenir.
 func (m *Manager) Destroy(ctx context.Context, labID string) error {
 	if !model.ValidID(labID) {
 		return fmt.Errorf("lab: kimlik %q geçersiz", labID)
 	}
 	e := m.entry(labID)
+	m.mu.Lock()
+	if e.cancel != nil {
+		e.cancel()
+	}
+	m.mu.Unlock()
 	e.op.Lock()
 	defer e.op.Unlock()
 	return m.destroyLocked(ctx, e, labID, false)
@@ -581,6 +600,10 @@ func (m *Manager) destroyLocked(ctx context.Context, e *entry, labID string, qui
 // link/bridge/nft kuralları ve artakalan dnsmasq süreçleri. Şu anda bu
 // Manager'da deploying/running olan lab'lar atlanır. ip_forward'ın önceki
 // değeri süreç ölünce kaybolduğundan geri yüklenemez.
+//
+// Başlangıçta, herhangi bir Deploy başlamadan ÖNCE çağrılmalıdır: eşzamanlı
+// bir Deploy ile arasında yarış penceresi vardır (Deploy henüz deploying
+// durumuna geçmeden kurduğu kaynaklar "artık" sayılıp silinebilir).
 func (m *Manager) Cleanup(ctx context.Context) error {
 	var errs []error
 	active := map[string]bool{}

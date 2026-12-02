@@ -177,7 +177,9 @@ func killDnsmasq(prefix string) {
 			}
 			time.Sleep(60 * time.Millisecond)
 		}
-		_ = syscall.Kill(pid, syscall.SIGKILL)
+		if syscall.Kill(pid, 0) == nil { // hâlâ yaşıyorsa (PID yeniden kullanımına karşı)
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
 		if strings.Contains(dir, "netlab-dnsmasq-") {
 			_ = os.RemoveAll(dir)
 		}
