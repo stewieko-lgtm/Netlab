@@ -240,7 +240,8 @@ func UplinkInterface() (string, error) {
 // prefix ile başlayan nft kurallarını ve DOCKER-USER kurallarını kaldırır
 // (netlab tablosunda kural kalmazsa tablo da silinir). ip_forward'a dokunmaz:
 // o, InternetHandle.Close ile geri alınır. Close çağrılmadan Teardown
-// ip_forward'ı geri yüklemez; normal akış Close -> Teardown'dır.
+// ip_forward'ı geri yüklemez; normal akış Close -> Teardown'dır. Bu lab'ın
+// artakalan dnsmasq süreçleri (--interface=<önek...>) de sonlandırılır.
 // prefix, güvenlik için NamePrefix ile başlamalı, geçerli ad karakterlerinden
 // oluşmalı ve en az Namer.Prefix() uzunluğunda (minPrefixLen) olmalıdır; böylece
 // "nl" gibi kısa bir önek başka lab'ların kaynaklarını silemez.
@@ -252,6 +253,7 @@ func Teardown(prefix string) error {
 		return fmt.Errorf("önek %q çok kısa (en az %d karakter)", prefix, minPrefixLen)
 	}
 	var errs []error
+	killDnsmasq(prefix)
 	links, err := netlink.LinkList()
 	if err != nil {
 		return err

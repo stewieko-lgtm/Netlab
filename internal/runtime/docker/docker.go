@@ -328,7 +328,16 @@ func (r *Runtime) AttachPTY(ctx context.Context, h rt.Handle, cmd []string) (rt.
 
 // List etiketi netlab.lab=<labID> olan (durmuş dahil) konteynerleri döner.
 func (r *Runtime) List(ctx context.Context, labID string) ([]rt.Handle, error) {
-	f, _ := json.Marshal(map[string][]string{"label": {LabelLab + "=" + labID}})
+	return r.list(ctx, LabelLab+"="+labID)
+}
+
+// ListAll netlab etiketli (LabelLab anahtarı olan) tüm konteynerleri döner.
+func (r *Runtime) ListAll(ctx context.Context) ([]rt.Handle, error) {
+	return r.list(ctx, LabelLab)
+}
+
+func (r *Runtime) list(ctx context.Context, label string) ([]rt.Handle, error) {
+	f, _ := json.Marshal(map[string][]string{"label": {label}})
 	var list []struct {
 		Id     string
 		Labels map[string]string
@@ -338,7 +347,7 @@ func (r *Runtime) List(ctx context.Context, labID string) ([]rt.Handle, error) {
 	}
 	out := make([]rt.Handle, 0, len(list))
 	for _, c := range list {
-		out = append(out, rt.Handle{LabID: labID, NodeID: c.Labels[LabelNode], ID: c.Id})
+		out = append(out, rt.Handle{LabID: c.Labels[LabelLab], NodeID: c.Labels[LabelNode], ID: c.Id})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].NodeID < out[j].NodeID })
 	return out, nil

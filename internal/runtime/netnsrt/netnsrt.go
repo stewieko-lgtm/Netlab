@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -348,6 +349,18 @@ func (r *Runtime) killSessions(id string) {
 // List lab önekli (nl+hash+"n"...) tüm netns'leri döner; başka süreç tarafından
 // oluşturulmuş olsalar bile (artık temizliği).
 func (r *Runtime) List(ctx context.Context, labID string) ([]rt.Handle, error) {
+	return r.list(labID, netplumb.NewNamer(labID).Prefix()+"n")
+}
+
+var nsNameRe = regexp.MustCompile(`^nl[0-9a-f]{8}n[0-9a-f]{4}$`)
+
+// ListAll netlab biçimli (nl+8hex+"n"+4hex) tüm netns'leri döner. Lab kimliği
+// ad içinde saklanmadığından Handle.LabID boştur (NodeID hâlâ bellekten gelir).
+func (r *Runtime) ListAll(ctx context.Context) ([]rt.Handle, error) {
+	return r.list("", "")
+}
+
+func (r *Runtime) list(labID, pre string) ([]rt.Handle, error) {
 	ents, err := os.ReadDir(nsDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -355,12 +368,11 @@ func (r *Runtime) List(ctx context.Context, labID string) ([]rt.Handle, error) {
 		}
 		return nil, err
 	}
-	pre := netplumb.NewNamer(labID).Prefix() + "n"
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []rt.Handle
 	for _, e := range ents {
-		if strings.HasPrefix(e.Name(), pre) {
+		if (pre != "" && strings.HasPrefix(e.Name(), pre)) || (pre == "" && nsNameRe.MatchString(e.Name())) {
 			out = append(out, rt.Handle{LabID: labID, NodeID: r.nodeIDs[e.Name()], ID: e.Name()})
 		}
 	}
