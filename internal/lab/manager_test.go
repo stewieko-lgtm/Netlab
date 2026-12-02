@@ -638,3 +638,58 @@ func TestConcurrentLabs(t *testing.T) {
 		t.Errorf("artık: %v", p.Resources())
 	}
 }
+
+// slowStartRuntime Start'ı bağlam iptal edilene kadar bekleten sahte runtime'dır.
+type slowStartRuntime struct {
+	*fake.Runtime
+	started chan struct{}
+	once    sync.Once
+}
+
+func (s *slowStartRuntime) Start(ctx context.Context, h rt.Handle) error {
+	s.once.Do(func() { close(s.started) })
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestDestroyCancelsInFlightDeploy(t *testing.T) {
+	sr := &slowStartRuntime{Runtime: fake.New(), started: make(chan struct{})}
+	p := fakeplumb.New()
+	m := New(sr, p, "eth0")
+	done := make(chan error, 1)
+	go func() { done <- m.Deploy(context.Background(), pcRouterPC("lab-cancel")) }()
+	select {
+	case <-sr.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Start çağrılmadı")
+	}
+	destroyed := make(chan error, 1)
+	go func() { destroyed <- m.Destroy(context.Background(), "lab-cancel") }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Deploy hatası = %v, context.Canceled bekleniyordu", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Deploy iptal edilmedi")
+	}
+	select {
+	case err := <-destroyed:
+		if err != nil {
+			t.Errorf("Destroy: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Destroy dönmedi")
+	}
+	if hs, _ := sr.List(context.Background(), "lab-cancel"); len(hs) != 0 {
+		t.Errorf("artık düğüm: %+v", hs)
+	}
+	if st, _ := m.State("lab-cancel"); st.Status != StatusStopped {
+		t.Errorf("durum = %s, stopped bekleniyordu", st.Status)
+	}
+	// Deploy bittikten sonra tekrar deploy edilebilmeli (iptal kalıntısı yok).
+	m2 := New(fake.New(), fakeplumb.New(), "eth0")
+	if err := m2.Deploy(context.Background(), pcRouterPC("lab-cancel2")); err != nil {
+		t.Fatal(err)
+	}
+}
