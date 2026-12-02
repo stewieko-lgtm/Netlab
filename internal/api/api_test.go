@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -444,7 +446,7 @@ func TestStaticSPA(t *testing.T) {
 	e := newEnv(t)
 	for _, p := range []string{"/", "/lab/abc", "/index.html"} {
 		resp, body := e.do("GET", p, nil)
-		if resp.StatusCode != 200 || !strings.Contains(string(body), "Ön yüz henüz derlenmedi") {
+		if resp.StatusCode != 200 || !strings.Contains(string(body), `<div id="root">`) {
 			t.Errorf("%s: %d %.60s", p, resp.StatusCode, body)
 		}
 		if resp.Header.Get("X-Frame-Options") != "DENY" {
@@ -689,5 +691,28 @@ func TestKeyedMutex(t *testing.T) {
 	k.lock("b")()
 	if len(k.m) != 0 {
 		t.Errorf("kilit tablosu temizlenmedi: %d", len(k.m))
+	}
+}
+
+func TestUnknownFieldsRejected(t *testing.T) {
+	e := newEnv(t)
+	e.login()
+	e.expect("POST", "/api/labs", []byte(`{"id":"x1","name":"a","nodes":[],"links":[],"bilinmeyen":1}`), 400)
+	e.expect("POST", "/api/login", []byte(`{"password":"x","fazla":true}`), 400)
+}
+
+func TestStoreErrorsDoNotLeakPaths(t *testing.T) {
+	e := newEnv(t)
+	e.login()
+	dir := e.srv.o.Store.Dir
+	if err := os.WriteFile(filepath.Join(dir, "bozuk.json"), []byte("{bozuk"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resp, body := e.do("GET", "/api/labs/bozuk", nil)
+	if resp.StatusCode != 500 {
+		t.Fatalf("durum %d: %s", resp.StatusCode, body)
+	}
+	if strings.Contains(string(body), dir) || strings.Contains(string(body), "bozuk.json") {
+		t.Errorf("yanıt iç yol sızdırıyor: %s", body)
 	}
 }

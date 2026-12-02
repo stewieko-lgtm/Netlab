@@ -108,7 +108,9 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		tr.Close()
 		return 1
 	}
-	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout: 120 * time.Second,
+	}
 	fmt.Fprintf(stdout, "NetLab %s dinleniyor: http://%s (runtime: %s)\n", version.Version, ln.Addr(), runtimeImpl.Name())
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
