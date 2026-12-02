@@ -50,4 +50,9 @@ type Event struct {
 	//   time-exceeded / dest-unreachable: iç başlıktaki orijinal pakete göre
 	//   türetilir; böylece probe ile eşleşir.
 	Flow string `json:"flow"`
+	// Session bir ping/traceroute oturumunun tüm paketlerini (probe'lar ve
+	// yanıtlar) tek anahtarda toplar: "<istekçi IP>><hedef IP>". Echo yanıtı ve
+	// time-exceeded/dest-unreachable için istekçi/hedef iç (orijinal) pakete göre
+	// belirlenir; yani yanıt ile istek aynı Session değerini taşır.
+	Session string `json:"session"`
 }

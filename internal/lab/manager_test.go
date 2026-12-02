@@ -693,3 +693,26 @@ func TestDestroyCancelsInFlightDeploy(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFirewallWarningSurfaced(t *testing.T) {
+	m, _, p := newMgr("eth0")
+	p.Warning = "güvenlik duvarı uyarısı"
+	topo := &model.Topology{ID: "labfw", Name: "fw",
+		Nodes: []model.Node{node("sw1", model.KindSwitch, ifc("p1", ""))}}
+	if err := m.Deploy(context.Background(), topo); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := m.State("labfw")
+	if len(st.Warnings) != 1 || st.Warnings[0] != "güvenlik duvarı uyarısı" {
+		t.Errorf("uyarılar: %v", st.Warnings)
+	}
+	// switch yoksa uyarı verilmez
+	m2, _, p2 := newMgr("eth0")
+	p2.Warning = "x"
+	if err := m2.Deploy(context.Background(), pcRouterPC("labfw2")); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := m2.State("labfw2"); len(st.Warnings) != 0 {
+		t.Errorf("uyarı olmamalı: %v", st.Warnings)
+	}
+}

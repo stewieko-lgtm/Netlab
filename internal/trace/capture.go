@@ -132,10 +132,12 @@ func newPacketSocket(ifname string) (*os.File, error) {
 }
 
 // readLoop f kapanana (veya kalıcı hata olana) kadar çerçeveleri okur.
-func readLoop(f *os.File, handle func(frame []byte, outgoing bool, ts time.Time)) {
+// Soket bilerek kapatıldıysa nil, kalıcı bir okuma hatasında (ENODEV,
+// ENETDOWN vb.) o hatayı döner.
+func readLoop(f *os.File, handle func(frame []byte, outgoing bool, ts time.Time)) error {
 	rc, err := f.SyscallConn()
 	if err != nil {
-		return
+		return err
 	}
 	buf := make([]byte, 2048)
 	oob := make([]byte, 128)
@@ -150,13 +152,13 @@ func readLoop(f *os.File, handle func(frame []byte, outgoing bool, ts time.Time)
 			return rerr != unix.EAGAIN
 		})
 		if err != nil {
-			return // soket kapandı
+			return nil // soket kapandı
 		}
 		if rerr != nil {
 			if rerr == unix.EINTR || rerr == unix.ENOBUFS {
 				continue
 			}
-			return // ENETDOWN/ENODEV: arayüz yok oldu
+			return fmt.Errorf("okuma durdu: %w", rerr) // ENETDOWN/ENODEV: arayüz yok oldu
 		}
 		ll, _ := from.(*unix.SockaddrLinklayer)
 		outgoing := ll != nil && ll.Pkttype == unix.PACKET_OUTGOING

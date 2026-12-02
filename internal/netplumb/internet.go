@@ -304,7 +304,10 @@ add rule ip %[1]s %[2]s ip saddr %[3]s oifname "%[4]s" counter masquerade commen
 add rule ip %[1]s %[6]s iifname "%[5]s" accept comment "%[5]s"
 add rule ip %[1]s %[6]s oifname "%[5]s" ct state established,related accept comment "%[5]s"
 `, nftTable, nftChain, gw.Masked(), uplinkIf, bridge, nftFwdChain)
-	if err = runNft(script); err != nil {
+	fwMu.Lock()
+	err = runNft(script)
+	fwMu.Unlock()
+	if err != nil {
 		return
 	}
 	h.nftAdded = true
@@ -386,12 +389,14 @@ func (h *InternetHandle) close() error {
 		_ = os.RemoveAll(h.dir)
 	}
 	own := func(c string) bool { return c == h.Bridge }
-	if h.dockerAdded {
+	fwMu.Lock()
+	defer fwMu.Unlock()
+	if h.dockerAdded || h.Bridge != "" {
 		if err := dockerUserRemove(own); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	if h.nftAdded {
+	if h.nftAdded || h.Bridge != "" { // CreateBridge'in kuralları da silinir
 		if err := nftDeleteRules(own); err != nil {
 			errs = append(errs, err)
 		}

@@ -134,6 +134,10 @@ func CreateBridge(name string) error {
 	if err := netlink.LinkSetUp(l); err != nil {
 		return fail(fmt.Errorf("bridge %s up yapılamadı: %w", name, err))
 	}
+	if err := bridgeAllowAdd(name); err != nil {
+		_ = bridgeAllowRemove(name)
+		return fail(fmt.Errorf("bridge %s güvenlik duvarı kuralları eklenemedi: %w", name, err))
+	}
 	return nil
 }
 
@@ -271,6 +275,8 @@ func Teardown(prefix string) error {
 		}
 	}
 	byPrefix := func(c string) bool { return strings.HasPrefix(c, prefix) }
+	fwMu.Lock()
+	defer fwMu.Unlock()
 	if err := dockerUserRemove(byPrefix); err != nil {
 		errs = append(errs, err)
 	}

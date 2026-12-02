@@ -19,7 +19,8 @@ var ErrClosed = errors.New("trace: tracer kapatılmış")
 
 // Tracer lab linklerini dinler ve Event yayınlar. Eşzamanlılık güvenlidir.
 type Tracer struct {
-	hub *events.Hub[Event]
+	hub    *events.Hub[Event]
+	status *events.Hub[LinkStatus]
 
 	rateDropped atomic.Uint64
 
@@ -33,16 +34,42 @@ type run struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+	failed map[string]error // linkID -> yakalama hatası (Tracer.mu ile korunur)
+}
+
+// LinkStatus bir link dinleyicisinin beklenmedik biçimde durduğunu bildirir
+// (ör. arayüz yok oldu). Bilinçli Stop/Close için yayınlanmaz.
+type LinkStatus struct {
+	LabID  string    `json:"labId"`
+	LinkID string    `json:"linkId"`
+	Error  string    `json:"error"`
+	Time   time.Time `json:"time"`
 }
 
 // New yeni bir Tracer döner.
 func New() *Tracer {
-	return &Tracer{hub: events.NewHub[Event](1024), runs: map[string]*run{}, errs: map[string]error{}}
+	return &Tracer{hub: events.NewHub[Event](1024), status: events.NewHub[LinkStatus](64), runs: map[string]*run{}, errs: map[string]error{}}
 }
 
 // Subscribe olay akışına abone olur; cancel kanalı kapatır. Yavaş abone
 // bloklamaz (tampon dolunca olaylar atılır, bkz. DroppedSlow).
 func (t *Tracer) Subscribe() (<-chan Event, func()) { return t.hub.Subscribe() }
+
+// SubscribeStatus link dinleyicisi hatalarına abone olur; cancel kanalı kapatır.
+func (t *Tracer) SubscribeStatus() (<-chan LinkStatus, func()) { return t.status.Subscribe() }
+
+// LinkErrors lab'ın kalıcı hatayla duran link dinleyicilerini (linkID -> hata) döner.
+func (t *Tracer) LinkErrors(labID string) map[string]error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := map[string]error{}
+	if r, ok := t.runs[labID]; ok {
+		for k, v := range r.failed {
+			out[k] = v
+		}
+	}
+	return out
+}
 
 // Dropped hız sınırı (link başına saniyede MaxEventsPerSecond) yüzünden
 // atılan olay sayısıdır.
@@ -51,12 +78,13 @@ func (t *Tracer) Dropped() uint64 { return t.rateDropped.Load() }
 // DroppedSlow yavaş aboneler yüzünden atılan olay sayısıdır.
 func (t *Tracer) DroppedSlow() uint64 { return t.hub.Dropped() }
 
-// Running lab için dinleyicilerin etkin olup olmadığını döner.
+// Running lab için tüm dinleyicilerin etkin olup olmadığını döner; bir link
+// dinleyicisi kalıcı hatayla durduysa false olur (bkz. LinkErrors).
 func (t *Tracer) Running(labID string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	r, ok := t.runs[labID]
-	return ok && r.ctx.Err() == nil
+	return ok && r.ctx.Err() == nil && len(r.failed) == 0
 }
 
 // localEndpoint yakalama noktasının hangi link ucuna ait olduğunu döner.
@@ -133,7 +161,7 @@ func (t *Tracer) Start(ctx context.Context, st lab.LabState) error {
 	}
 
 	rctx, cancel := context.WithCancel(ctx)
-	r := &run{ctx: rctx, cancel: cancel}
+	r := &run{ctx: rctx, cancel: cancel, failed: map[string]error{}}
 	files := make([]*os.File, 0, len(targets))
 	for _, tg := range targets {
 		f, err := openCapture(tg.cap.Netns, tg.cap.Ifname)
@@ -165,17 +193,24 @@ func (t *Tracer) Start(ctx context.Context, st lab.LabState) error {
 	for i, tg := range targets {
 		f := files[i]
 		p := newProcessor(st.ID, tg.linkID, tg.local, tg.remote, &t.rateDropped)
+		labID, linkID := st.ID, tg.linkID
 		r.wg.Add(1)
 		go func() {
 			defer r.wg.Done()
 			stop := context.AfterFunc(rctx, func() { f.Close() })
 			defer stop()
 			defer f.Close()
-			readLoop(f, func(frame []byte, outgoing bool, ts time.Time) {
+			err := readLoop(f, func(frame []byte, outgoing bool, ts time.Time) {
 				if ev, ok := p.process(frame, outgoing, ts); ok {
 					t.hub.Publish(ev)
 				}
 			})
+			if err != nil && rctx.Err() == nil {
+				t.mu.Lock()
+				r.failed[linkID] = err
+				t.mu.Unlock()
+				t.status.Publish(LinkStatus{LabID: labID, LinkID: linkID, Error: err.Error(), Time: time.Now()})
+			}
 		}()
 	}
 	return nil
@@ -206,6 +241,7 @@ func (t *Tracer) Close() {
 		t.Stop(id)
 	}
 	t.hub.Close()
+	t.status.Close()
 }
 
 // startRecord Start çağırır ve sonucu LastError için saklar (Attach kullanır).
@@ -220,9 +256,26 @@ func (t *Tracer) startRecord(ctx context.Context, st lab.LabState) {
 	t.mu.Unlock()
 }
 
-// LastError Attach'in lab için yaptığı son Start çağrısının hatasıdır (yoksa nil).
+// LastError lab için son hatadır: Attach'in yaptığı son Start çağrısının
+// hatası ya da (o yoksa) çalışırken kalıcı hatayla duran link dinleyicilerinin
+// birleşik hatası; yoksa nil.
 func (t *Tracer) LastError(labID string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.errs[labID]
+	if err := t.errs[labID]; err != nil {
+		return err
+	}
+	if r, ok := t.runs[labID]; ok && len(r.failed) > 0 {
+		ids := make([]string, 0, len(r.failed))
+		for id := range r.failed {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		var errs []error
+		for _, id := range ids {
+			errs = append(errs, fmt.Errorf("link %s: %w", id, r.failed[id]))
+		}
+		return errors.Join(errs...)
+	}
+	return nil
 }

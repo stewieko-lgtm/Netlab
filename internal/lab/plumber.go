@@ -23,6 +23,9 @@ type Plumber interface {
 	SetupInternet(bridge, cidr, uplinkIf string) (io.Closer, error)
 	UplinkInterface() (string, error)
 	Teardown(prefix string) error
+	// FirewallWarning köprülenen trafiğin güvenlik duvarında düşme riski varsa
+	// (ör. FORWARD DROP ama DOCKER-USER yok) Türkçe uyarı, yoksa "" döner.
+	FirewallWarning() string
 	// KnownPrefixes host'ta görülen netlab lab öneklerini döner (Cleanup için).
 	KnownPrefixes() ([]string, error)
 }
@@ -84,3 +87,5 @@ func (realPlumber) SetupInternet(bridge, cidr, uplinkIf string) (io.Closer, erro
 func (realPlumber) UplinkInterface() (string, error) { return netplumb.UplinkInterface() }
 func (realPlumber) Teardown(prefix string) error     { return netplumb.Teardown(prefix) }
 func (realPlumber) KnownPrefixes() ([]string, error) { return netplumb.KnownPrefixes() }
+
+func (realPlumber) FirewallWarning() string { return netplumb.FirewallWarning() }

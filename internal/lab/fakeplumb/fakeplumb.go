@@ -22,6 +22,8 @@ type Plumber struct {
 	Fail map[string]error
 	// Uplink UplinkInterface'in döndüğü ad (boşsa "eth0").
 	Uplink string
+	// Warning FirewallWarning'in döndüğü metin (varsayılan boş).
+	Warning string
 
 	mu        sync.Mutex
 	calls     []Call
@@ -219,3 +221,10 @@ func (p *Plumber) Teardowns() []string {
 
 // ErrInjected testlerde kullanılabilecek hazır bir hata değeridir.
 var ErrInjected = errors.New("fakeplumb: enjekte edilen hata")
+
+// FirewallWarning sahte gerçekleştirimde Warning alanını döner.
+func (p *Plumber) FirewallWarning() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.Warning
+}
