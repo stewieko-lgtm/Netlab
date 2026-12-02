@@ -4,6 +4,7 @@ import type { Status } from '../api/types'
 import type { DeviceNode as DeviceNodeT } from '../model/flow'
 import { usedInterfaces } from '../model/rules'
 import { useEditor } from '../store/editor'
+import { openConsoleFor } from '../actions'
 import { DeviceIcon } from './DeviceIcons'
 
 export const NODE_WIDTH = 124
@@ -43,7 +44,7 @@ function DeviceNodeView({ id, data, selected }: NodeProps<DeviceNodeT>) {
   const connecting = conn.inProgress
 
   return (
-    <div className={`dnode kind-${data.kind} status-${status}${selected ? ' is-selected' : ''}`} style={{ width: NODE_WIDTH }}>
+    <div className={`dnode kind-${data.kind} status-${status}${selected ? ' is-selected' : ''}`} style={{ width: NODE_WIDTH }} onDoubleClick={() => openConsoleFor(id)}>
       <div className="dnode-icon" style={{ width: ICON_BOX, height: ICON_BOX }}>
         <DeviceIcon kind={data.kind} size={56} />
         <span className="dnode-badge" role="img" aria-label={STATUS_TEXT[status]} title={STATUS_TEXT[status]} />

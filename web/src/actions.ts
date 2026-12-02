@@ -66,3 +66,20 @@ export async function stopLab(): Promise<void> {
     toast(e instanceof Error ? e.message : 'Lab durdurulamadı.')
   }
 }
+
+/** Konsolu açılabilen türler (sunucu yalnızca çalışan pc/router için izin verir). */
+export function hasConsole(kind: string): boolean {
+  return kind === 'pc' || kind === 'router'
+}
+
+/** Düğüm için konsol sekmesi açar; lab çalışmıyorsa açıklayıcı bir ileti gösterir. */
+export function openConsoleFor(nodeId: string): void {
+  const st = useEditor.getState()
+  const n = st.nodes.find((x) => x.id === nodeId)
+  if (!n || !hasConsole(n.data.kind)) return
+  if (st.runtime.status !== 'running') {
+    toast('Konsol için lab çalışıyor olmalı; önce Başlat\'a basın.', 'info')
+    return
+  }
+  useUi.getState().openConsole(nodeId, n.data.name || nodeId)
+}

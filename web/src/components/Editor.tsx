@@ -20,6 +20,8 @@ import { saveLab } from '../actions'
 import { canConnect } from '../model/rules'
 import { isLocked, useEditor } from '../store/editor'
 import { useTrace } from '../store/trace'
+import { clearTrace, ingestTrace } from '../trace/engine'
+import { freePosition } from '../model/place'
 import { useUi } from '../store/ui'
 import { Banners } from './Banners'
 import { BottomPanel } from './BottomPanel'
@@ -27,6 +29,7 @@ import { CableEdgeComponent } from './CableEdge'
 import { ConnectDialog } from './ConnectDialog'
 import { DeviceNodeComponent, NODE_CENTER } from './DeviceNode'
 import { Inspector } from './Inspector'
+import { PacketLayer } from './PacketLayer'
 import { DND_MIME, Palette } from './Palette'
 import { TopBar } from './TopBar'
 
@@ -49,8 +52,13 @@ function handleMessage(labId: string, m: WsMessage): void {
       if (m.event.nodeId) ed.setNodeStatus(m.event.nodeId, m.event.status)
       break
     case 'trace':
-      useTrace.getState().push(m.event)
+      ingestTrace(m.event, ed.runtime.status === 'running')
       break
+    case 'tracestatus': {
+      const ev = m.event as { linkId?: string; error?: string } | null
+      if (ev?.linkId) useTrace.getState().setLinkError(ev.linkId, ev.error ?? '')
+      break
+    }
     default:
       break
   }
@@ -66,8 +74,7 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
   const dirty = useEditor((s) => s.dirty)
   const theme = useUi((s) => s.theme)
   const showToast = useUi((s) => s.showToast)
-  const bottomOpen = useUi((s) => s.bottomPanelOpen)
-  const setBottomOpen = useUi((s) => s.setBottomPanelOpen)
+  const status = useEditor((s) => s.runtime.status)
   const { screenToFlowPosition, fitView } = useReactFlow()
   const wrapRef = useRef<HTMLDivElement>(null)
   // fitView kimliği değişebilir; yükleme efektini tetiklemesin diye ref'te tutulur.
@@ -96,13 +103,20 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
 
   useEffect(() => {
     void load()
-    useTrace.getState().clear()
+    clearTrace()
     const ws = new EventsClient(labId, { onMessage: (m) => handleMessage(labId, m) })
     return () => {
       ws.close()
       useEditor.getState().reset()
+      useUi.getState().clearConsoles()
+      clearTrace()
     }
   }, [labId, load])
+
+  // Yeni çalıştırmada eski iz olayları temizlenir.
+  useEffect(() => {
+    if (status === 'deploying') clearTrace()
+  }, [status])
 
   // Ctrl/Cmd+S ve kaydedilmemiş değişiklikte sayfadan ayrılma uyarısı.
   useEffect(() => {
@@ -157,9 +171,10 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
     if (loading) return
     const r = wrapRef.current?.getBoundingClientRect()
     if (!r) return
-    const n = useEditor.getState().nodes.length
-    const p = screenToFlowPosition({ x: r.left + r.width / 2 + (n % 5) * 28, y: r.top + r.height / 2 + (n % 5) * 28 })
-    addNode(kind, { x: p.x - NODE_CENTER.x, y: p.y - NODE_CENTER.y })
+    const p = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 })
+    // Aynı noktaya art arda eklenen cihazlar üst üste binmesin.
+    const pos = freePosition(useEditor.getState().nodes.map((n) => n.position), { x: p.x - NODE_CENTER.x, y: p.y - NODE_CENTER.y })
+    addNode(kind, pos)
   }
 
   if (loadError) {
@@ -205,7 +220,8 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
           >
             <Background variant={BackgroundVariant.Dots} gap={22} size={1.6} />
             <Controls showInteractive={false} aria-label="Yakınlaştırma denetimleri" />
-            <MiniMap pannable zoomable ariaLabel="Mini harita" nodeColor={(n) => KIND_COLOR[(n.data as { kind: Kind }).kind] ?? '#888'} />
+            <PacketLayer />
+            <MiniMap position="top-right" pannable zoomable ariaLabel="Mini harita" nodeColor={(n) => KIND_COLOR[(n.data as { kind: Kind }).kind] ?? '#888'} />
             {locked && (
               <Panel position="top-center">
                 <div className="lock-hint" role="status">
@@ -222,7 +238,7 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
         </div>
         <Inspector />
       </div>
-      {bottomOpen && <BottomPanel onClose={() => setBottomOpen(false)} />}
+      <BottomPanel labId={labId} />
       {pending && <ConnectDialog source={pending.source} target={pending.target} onClose={() => setPending(null)} />}
     </div>
   )
