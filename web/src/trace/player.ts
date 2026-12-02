@@ -14,9 +14,11 @@ export interface PlayerOptions {
   glowMs: number
   /** Hop rozetinin ömrü (ms). */
   badgeMs: number
+  /** Zaman kaynağı (ms); rAF durduktan sonraki temizlik zamanlayıcısı için. */
+  clock: () => number
 }
 
-export const DEFAULTS: PlayerOptions = { bufferMs: 150, hopMs: 450, maxQueue: 50, maxActive: 100, glowMs: 1500, badgeMs: 10000 }
+export const DEFAULTS: PlayerOptions = { bufferMs: 150, hopMs: 450, maxQueue: 50, maxActive: 100, glowMs: 1500, badgeMs: 10000, clock: () => performance.now() }
 
 export interface ActivePacket {
   uid: number
@@ -74,6 +76,7 @@ export class Player {
   private uid = 0
   private replayN = 0
   private listeners = new Set<() => void>()
+  private sweepTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(opt: Partial<PlayerOptions> = {}) {
     this.opt = { ...DEFAULTS, ...opt }
@@ -139,9 +142,46 @@ export class Player {
     this.badges = []
     this.sessions.clear()
     this.colorOverride.clear()
+    this.stopSweep()
     this.fast = false
     this.dropped = 0
     this.notify()
+  }
+
+  /** Kayıtlı oturum sayısı (test/hata ayıklama). */
+  get sessionCount(): number {
+    return this.sessions.size
+  }
+
+  /** Boşta kalıp süresi dolan oturum kayıtlarını siler; en az bir tane kaldıysa true. */
+  private sweep(now: number): boolean {
+    let busy = false
+    for (const [k, s] of this.sessions) {
+      if (!this.idle(s)) busy = true
+      else if (now - s.lastSeen > SESSION_GAP_MS * 2) {
+        this.sessions.delete(k)
+        this.colorOverride.delete(k)
+      }
+    }
+    return busy
+  }
+
+  private stopSweep(): void {
+    if (this.sweepTimer !== undefined) clearTimeout(this.sweepTimer)
+    this.sweepTimer = undefined
+  }
+
+  /**
+   * rAF döngüsü boşalınca durur ve `tick` bir daha çağrılmaz; kalan boş oturum kayıtlarının yine de silinmesi
+   * için hafif bir zamanlayıcı kurulur (kayıt kalmayınca kendini yeniler değil, durur).
+   */
+  private armSweep(): void {
+    if (this.sweepTimer !== undefined || this.sessions.size === 0) return
+    this.sweepTimer = setTimeout(() => {
+      this.sweepTimer = undefined
+      this.sweep(this.opt.clock())
+      if (this.sessions.size > 0 && !this.busy()) this.armSweep()
+    }, SESSION_GAP_MS * 2 + 50)
   }
 
   /** Henüz bitmemiş iş (tampon, kuyruk, yoldaki paket, sönen parıltı ya da rozet) var mı. */
@@ -214,19 +254,15 @@ export class Player {
     this.glows = this.glows.filter((g) => g.moving || now - g.end < this.opt.glowMs)
     this.badges = this.badges.filter((b) => now < b.until)
     // 5) Tamamen boşalan oturumları unut; hızlı mod bitsin.
-    let anyBusy = false
-    for (const [k, s] of this.sessions) {
-      if (!this.idle(s)) anyBusy = true
-      else if (now - s.lastSeen > SESSION_GAP_MS * 2) {
-        this.sessions.delete(k)
-        this.colorOverride.delete(k)
-      }
-    }
+    const anyBusy = this.sweep(now)
     if (this.fast && !anyBusy && this.active.length === 0) {
       this.fast = false
       this.notify()
     }
-    return this.busy()
+    const busy = this.busy()
+    if (busy) this.stopSweep()
+    else this.armSweep()
+    return busy
   }
 }
 

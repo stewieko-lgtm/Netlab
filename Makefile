@@ -1,4 +1,4 @@
-.PHONY: test build fmt vet web test-web integration
+.PHONY: test build fmt vet web test-web integration images
 
 test:
 	go test ./...
@@ -22,3 +22,7 @@ test-web:
 
 integration:
 	go test -tags integration -count=1 ./test/...
+
+# Cihaz imajlarını (netlab/alpine-pc, netlab/frr-router) derler; docker gerekir.
+images:
+	./images/build.sh

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react'
 import { useEditor } from '../store/editor'
-import { BOTTOM_MIN, useUi } from '../store/ui'
+import { BOTTOM_MIN, isNarrow, useUi } from '../store/ui'
 import { TracePanel } from './TracePanel'
 
 const TAB_BAR = 44
@@ -32,7 +32,7 @@ export function BottomPanel({ labId }: { labId: string }) {
     prev.current = status
   }, [status])
 
-  const maxH = () => Math.max(BOTTOM_MIN, Math.round(window.innerHeight * (window.innerWidth <= 760 ? 0.38 : 0.7)))
+  const maxH = () => Math.max(BOTTOM_MIN, Math.round(window.innerHeight * (isNarrow() ? 0.26 : 0.7)))
   const onDown = (e: PointerEvent) => {
     drag.current = { y: e.clientY, h: height }
     e.currentTarget.setPointerCapture(e.pointerId)

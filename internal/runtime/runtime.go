@@ -20,6 +20,8 @@ var (
 	// ErrNotFound düğüm/konteyner bulunamadığında döner (Remove hariç: idempotent).
 	ErrNotFound = errors.New("runtime: düğüm bulunamadı")
 	// ErrUnsupportedKind tür runtime ile gerçekleştirilemiyorsa döner (switch, internet).
+	// ErrImageNotFound düğüm imajı yerelde yoksa döner (docker).
+	ErrImageNotFound   = errors.New("runtime: imaj bulunamadı")
 	ErrUnsupportedKind = errors.New("runtime: bu tür runtime ile oluşturulamaz")
 )
 

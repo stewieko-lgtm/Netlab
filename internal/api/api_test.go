@@ -676,6 +676,25 @@ func TestShellCommandDefault(t *testing.T) {
 	}
 }
 
+func TestShellCommandRouter(t *testing.T) {
+	r := &model.Node{Kind: model.KindRouter}
+	cmd := shellCommand(r)
+	if len(cmd) != 3 || cmd[0] != "/bin/sh" || !strings.Contains(cmd[2], "exec vtysh") || !strings.Contains(cmd[2], "/bin/bash") {
+		t.Errorf("router varsayılanı vtysh (bash yedekli) olmalı: %v", cmd)
+	}
+	if strings.Index(cmd[2], "vtysh") > strings.Index(cmd[2], "/bin/bash") {
+		t.Errorf("vtysh bash'ten önce denenmeli: %v", cmd)
+	}
+	pc := shellCommand(&model.Node{Kind: model.KindPC})
+	if strings.Contains(pc[2], "vtysh") {
+		t.Errorf("pc için vtysh olmamalı: %v", pc)
+	}
+	r.Config = map[string]string{"shell": "bash"}
+	if got := shellCommand(r); len(got) != 1 || got[0] != "bash" {
+		t.Errorf("Config[shell] router'da da geçerli olmalı: %v", got)
+	}
+}
+
 func TestKeyedMutex(t *testing.T) {
 	var k keyedMutex
 	un := k.lock("a")

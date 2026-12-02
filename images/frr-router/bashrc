@@ -1,0 +1,5 @@
+# NetLab yönlendirici kabuk ayarları
+case $- in *i*) ;; *) return ;; esac
+PS1='\h:\w# '
+export PS1
+echo "NetLab Yönlendirici — vtysh ile FRR yapılandırılır (ospfd, bgpd, ripd, isisd, staticd)"
