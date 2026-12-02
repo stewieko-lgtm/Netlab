@@ -1,0 +1,237 @@
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
+import {
+  Background,
+  BackgroundVariant,
+  ConnectionMode,
+  Controls,
+  MiniMap,
+  Panel,
+  ReactFlow,
+  ReactFlowProvider,
+  useReactFlow,
+  type Connection,
+  type FinalConnectionState,
+  type IsValidConnection,
+} from '@xyflow/react'
+import { api, ApiError } from '../api/client'
+import { EventsClient } from '../api/events'
+import type { Kind, WsMessage } from '../api/types'
+import { saveLab } from '../actions'
+import { canConnect } from '../model/rules'
+import { isLocked, useEditor } from '../store/editor'
+import { useTrace } from '../store/trace'
+import { useUi } from '../store/ui'
+import { Banners } from './Banners'
+import { BottomPanel } from './BottomPanel'
+import { CableEdgeComponent } from './CableEdge'
+import { ConnectDialog } from './ConnectDialog'
+import { DeviceNodeComponent, NODE_CENTER } from './DeviceNode'
+import { Inspector } from './Inspector'
+import { DND_MIME, Palette } from './Palette'
+import { TopBar } from './TopBar'
+
+const nodeTypes = { device: DeviceNodeComponent }
+const edgeTypes = { cable: CableEdgeComponent }
+const KIND_COLOR: Record<Kind, string> = { pc: '#4c9aff', router: '#ff9f43', switch: '#3ddc97', internet: '#a78bfa' }
+
+function handleMessage(labId: string, m: WsMessage): void {
+  const ed = useEditor.getState()
+  switch (m.kind) {
+    case 'state':
+      ed.applyLabState(m.state)
+      break
+    case 'lab':
+      ed.setLabStatus(m.event.status, m.event.message)
+      // Uyarılar yalnızca durum belgesinde bulunur.
+      api.state(labId).then((s) => useEditor.getState().applyLabState(s)).catch(() => {})
+      break
+    case 'node':
+      if (m.event.nodeId) ed.setNodeStatus(m.event.nodeId, m.event.status)
+      break
+    case 'trace':
+      useTrace.getState().push(m.event)
+      break
+    default:
+      break
+  }
+}
+
+function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () => void; onLogout: () => void }) {
+  const nodes = useEditor((s) => s.nodes)
+  const edges = useEditor((s) => s.edges)
+  const onNodesChange = useEditor((s) => s.onNodesChange)
+  const onEdgesChange = useEditor((s) => s.onEdgesChange)
+  const addNode = useEditor((s) => s.addNode)
+  const locked = useEditor((s) => isLocked(s.runtime.status))
+  const dirty = useEditor((s) => s.dirty)
+  const theme = useUi((s) => s.theme)
+  const showToast = useUi((s) => s.showToast)
+  const bottomOpen = useUi((s) => s.bottomPanelOpen)
+  const setBottomOpen = useUi((s) => s.setBottomPanelOpen)
+  const { screenToFlowPosition, fitView } = useReactFlow()
+  const wrapRef = useRef<HTMLDivElement>(null)
+  // fitView kimliği değişebilir; yükleme efektini tetiklemesin diye ref'te tutulur.
+  const fitRef = useRef(fitView)
+  fitRef.current = fitView
+  const [pending, setPending] = useState<{ source: string; target: string } | null>(null)
+  const [loadError, setLoadError] = useState('')
+  const [loading, setLoading] = useState(true)
+
+  const load = useCallback(() => {
+    setLoading(true)
+    return api
+      .getLab(labId)
+      .then((t) => {
+        useEditor.getState().load(t)
+        setLoadError('')
+        // Yüklenen topolojiyi görünüme sığdır (yeni cihaz eklenince görünüm kaymasın diye yalnızca burada).
+        if (t.nodes.length > 0) requestAnimationFrame(() => void fitRef.current({ maxZoom: 1, padding: 0.3 }))
+      })
+      .catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 401) return
+        setLoadError(e instanceof ApiError && e.status === 404 ? 'Lab bulunamadı.' : e instanceof Error ? e.message : 'Lab yüklenemedi.')
+      })
+      .finally(() => setLoading(false))
+  }, [labId])
+
+  useEffect(() => {
+    void load()
+    useTrace.getState().clear()
+    const ws = new EventsClient(labId, { onMessage: (m) => handleMessage(labId, m) })
+    return () => {
+      ws.close()
+      useEditor.getState().reset()
+    }
+  }, [labId, load])
+
+  // Ctrl/Cmd+S ve kaydedilmemiş değişiklikte sayfadan ayrılma uyarısı.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        void saveLab()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  useEffect(() => {
+    if (!dirty) return
+    const h = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', h)
+    return () => window.removeEventListener('beforeunload', h)
+  }, [dirty])
+
+  const isValidConnection: IsValidConnection = useCallback((c) => {
+    const s = useEditor.getState()
+    return canConnect(s.nodes, s.edges, c.source, c.target).ok
+  }, [])
+
+  const onConnect = useCallback((c: Connection) => setPending({ source: c.source, target: c.target }), [])
+
+  const onConnectEnd = useCallback(
+    (_: unknown, st: FinalConnectionState) => {
+      if (st.isValid === false && st.fromNode && st.toNode) {
+        const s = useEditor.getState()
+        const r = canConnect(s.nodes, s.edges, st.fromNode.id, st.toNode.id)
+        if (!r.ok) showToast(r.reason)
+      }
+    },
+    [showToast],
+  )
+
+  const onDragOver = (e: DragEvent) => {
+    if (e.dataTransfer.types.includes(DND_MIME)) {
+      e.preventDefault()
+      e.dataTransfer.dropEffect = locked ? 'none' : 'copy'
+    }
+  }
+  const onDrop = (e: DragEvent) => {
+    const kind = e.dataTransfer.getData(DND_MIME) as Kind
+    if (!kind || loading) return
+    e.preventDefault()
+    const p = screenToFlowPosition({ x: e.clientX, y: e.clientY })
+    addNode(kind, { x: p.x - NODE_CENTER.x, y: p.y - NODE_CENTER.y })
+  }
+  const addAtCenter = (kind: Kind) => {
+    if (loading) return
+    const r = wrapRef.current?.getBoundingClientRect()
+    if (!r) return
+    const n = useEditor.getState().nodes.length
+    const p = screenToFlowPosition({ x: r.left + r.width / 2 + (n % 5) * 28, y: r.top + r.height / 2 + (n % 5) * 28 })
+    addNode(kind, { x: p.x - NODE_CENTER.x, y: p.y - NODE_CENTER.y })
+  }
+
+  if (loadError) {
+    return (
+      <div className="center-note">
+        <p className="field-error">{loadError}</p>
+        <button type="button" className="btn" onClick={onBack} aria-label="Laboratuvar listesine dön">
+          Laboratuvarlara dön
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="editor">
+      <TopBar onBack={onBack} onLogout={onLogout} />
+      <Banners onReload={() => void load()} />
+      <div className="editor-main">
+        <Palette onAdd={addAtCenter} />
+        <div className="canvas-wrap" ref={wrapRef} onDragOver={onDragOver} onDrop={onDrop} data-testid="canvas">
+          {loading && <div className="loading">Yükleniyor…</div>}
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onConnect={onConnect}
+            onConnectEnd={onConnectEnd}
+            isValidConnection={isValidConnection}
+            connectionMode={ConnectionMode.Loose}
+            nodesConnectable={!locked}
+            deleteKeyCode={locked ? null : ['Delete', 'Backspace']}
+            colorMode={theme}
+            minZoom={0.2}
+            maxZoom={2}
+            snapToGrid
+            snapGrid={[10, 10]}
+            selectNodesOnDrag={false}
+            connectionRadius={30}
+            aria-label="Topoloji tuvali"
+          >
+            <Background variant={BackgroundVariant.Dots} gap={22} size={1.6} />
+            <Controls showInteractive={false} aria-label="Yakınlaştırma denetimleri" />
+            <MiniMap pannable zoomable ariaLabel="Mini harita" nodeColor={(n) => KIND_COLOR[(n.data as { kind: Kind }).kind] ?? '#888'} />
+            {locked && (
+              <Panel position="top-center">
+                <div className="lock-hint" role="status">
+                  Düzenlemek için durdurun
+                </div>
+              </Panel>
+            )}
+            {nodes.length === 0 && !loading && (
+              <Panel position="top-center" className="empty-hint">
+                <div>Soldaki paletten cihazları buraya sürükleyin.</div>
+              </Panel>
+            )}
+          </ReactFlow>
+        </div>
+        <Inspector />
+      </div>
+      {bottomOpen && <BottomPanel onClose={() => setBottomOpen(false)} />}
+      {pending && <ConnectDialog source={pending.source} target={pending.target} onClose={() => setPending(null)} />}
+    </div>
+  )
+}
+
+export function Editor(props: { labId: string; onBack: () => void; onLogout: () => void }) {
+  return (
+    <ReactFlowProvider>
+      <EditorInner {...props} />
+    </ReactFlowProvider>
+  )
+}

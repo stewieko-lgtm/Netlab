@@ -54,19 +54,41 @@ func (s *Server) labState(id string) stateResponse {
 
 func busy(st lab.Status) bool { return st == lab.StatusDeploying || st == lab.StatusRunning }
 
-// storeErr store hatasını HTTP yanıtına çevirir.
-func storeErr(w http.ResponseWriter, err error) {
+// storeErr store hatasını HTTP yanıtına çevirir. Ayrıntı (dosya yolu içerebilir)
+// yalnızca günlüğe yazılır; kullanıcıya genel bir Türkçe mesaj döner.
+func (s *Server) storeErr(w http.ResponseWriter, op, id string, err error) {
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "Topoloji bulunamadı.")
 		return
 	}
-	writeError(w, http.StatusBadRequest, err.Error())
+	s.log.Error("topoloji deposu hatası", "op", op, "lab", id, "err", err)
+	writeError(w, http.StatusInternalServerError, "Topoloji depolanırken bir hata oluştu; ayrıntı sunucu günlüğündedir.")
+}
+
+// validateTopology kaydetmeden önce topolojiyi doğrular; geçersizse 400 yazar.
+func validateTopology(w http.ResponseWriter, t *model.Topology) bool {
+	t.Normalize()
+	if err := t.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, "Topoloji geçersiz: "+err.Error())
+		return false
+	}
+	return true
+}
+
+// validLabID kimlik geçersizse 400 yazar.
+func validLabID(w http.ResponseWriter, id string) bool {
+	if !model.ValidID(id) {
+		writeError(w, http.StatusBadRequest, "Geçersiz lab kimliği.")
+		return false
+	}
+	return true
 }
 
 func (s *Server) handleListLabs(w http.ResponseWriter, r *http.Request) {
 	sums, err := s.o.Store.List()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Topolojiler listelenemedi: "+err.Error())
+		s.log.Error("topolojiler listelenemedi", "err", err)
+		writeError(w, http.StatusInternalServerError, "Topolojiler listelenemedi; ayrıntı sunucu günlüğündedir.")
 		return
 	}
 	out := make([]labItem, 0, len(sums))
@@ -112,11 +134,14 @@ func (s *Server) handleCreateLab(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "Bu kimlikle bir topoloji zaten var.")
 		return
 	} else if !errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		s.storeErr(w, "load", t.ID, err)
+		return
+	}
+	if !validateTopology(w, &t) {
 		return
 	}
 	if err := s.o.Store.Save(&t); err != nil {
-		storeErr(w, err)
+		s.storeErr(w, "save", t.ID, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, t)
@@ -124,10 +149,13 @@ func (s *Server) handleCreateLab(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetLab(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !validLabID(w, id) {
+		return
+	}
 	defer s.locks.lock(id)()
 	t, err := s.o.Store.Load(id)
 	if err != nil {
-		storeErr(w, err)
+		s.storeErr(w, "load", id, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, t)
@@ -135,6 +163,9 @@ func (s *Server) handleGetLab(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateLab(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !validLabID(w, id) {
+		return
+	}
 	var t model.Topology
 	if !decodeJSON(w, r, &t) {
 		return
@@ -149,7 +180,7 @@ func (s *Server) handleUpdateLab(w http.ResponseWriter, r *http.Request) {
 	defer s.locks.lock(id)()
 	cur, err := s.o.Store.Load(id)
 	if err != nil {
-		storeErr(w, err)
+		s.storeErr(w, "load", id, err)
 		return
 	}
 	if t.Version != cur.Version {
@@ -160,8 +191,11 @@ func (s *Server) handleUpdateLab(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.CreatedAt = cur.CreatedAt
+	if !validateTopology(w, &t) {
+		return
+	}
 	if err := s.o.Store.Save(&t); err != nil {
-		storeErr(w, err)
+		s.storeErr(w, "save", id, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, t)
@@ -169,9 +203,12 @@ func (s *Server) handleUpdateLab(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteLab(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !validLabID(w, id) {
+		return
+	}
 	defer s.locks.lock(id)()
 	if _, err := s.o.Store.Load(id); err != nil {
-		storeErr(w, err)
+		s.storeErr(w, "load", id, err)
 		return
 	}
 	if busy(s.labStatus(id)) {
@@ -179,7 +216,7 @@ func (s *Server) handleDeleteLab(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.o.Store.Delete(id); err != nil {
-		storeErr(w, err)
+		s.storeErr(w, "delete", id, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -188,11 +225,14 @@ func (s *Server) handleDeleteLab(w http.ResponseWriter, r *http.Request) {
 // handleDeploy lab'ı arka planda kurar (202); ilerleme /ws/events ve /state ile izlenir.
 func (s *Server) handleDeploy(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !validLabID(w, id) {
+		return
+	}
 	unlock := s.locks.lock(id)
 	t, err := s.o.Store.Load(id)
 	unlock()
 	if err != nil {
-		storeErr(w, err)
+		s.storeErr(w, "load", id, err)
 		return
 	}
 	if err := t.Validate(); err != nil {
@@ -227,7 +267,8 @@ func (s *Server) handleDestroy(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), destroyTimeout)
 	defer cancel()
 	if err := s.o.Manager.Destroy(ctx, id); err != nil {
-		writeError(w, http.StatusInternalServerError, "Lab tamamen yıkılamadı: "+err.Error())
+		s.log.Error("lab yıkılamadı", "lab", id, "err", err)
+		writeError(w, http.StatusInternalServerError, "Lab tamamen yıkılamadı; ayrıntı sunucu günlüğündedir.")
 		return
 	}
 	writeJSON(w, http.StatusOK, s.labState(id))
@@ -235,9 +276,12 @@ func (s *Server) handleDestroy(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !validLabID(w, id) {
+		return
+	}
 	defer s.locks.lock(id)()
 	if _, err := s.o.Store.Load(id); err != nil {
-		storeErr(w, err)
+		s.storeErr(w, "load", id, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, s.labState(id))

@@ -259,7 +259,8 @@ func (s *Server) handleWSConsole(w http.ResponseWriter, r *http.Request) {
 
 	pty, err := s.o.Runtime.AttachPTY(ctx, ns.Handle, shellCommand(node))
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Konsol açılamadı: "+err.Error())
+		s.log.Error("konsol açılamadı", "lab", labID, "node", nodeID, "err", err)
+		writeError(w, http.StatusInternalServerError, "Konsol açılamadı; ayrıntı sunucu günlüğündedir.")
 		return
 	}
 	conn, err := websocket.Accept(w, r, nil)

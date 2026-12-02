@@ -202,6 +202,7 @@ func writeError(w http.ResponseWriter, code int, msg string) {
 // decodeJSON gövdeyi v'ye çözer; hata olursa yanıtı yazar ve false döner.
 func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
 	err := dec.Decode(v)
 	if err == nil {
 		if _, err2 := dec.Token(); err2 != io.EOF {

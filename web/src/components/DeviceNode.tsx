@@ -1,0 +1,69 @@
+import { memo } from 'react'
+import { Handle, Position, useConnection, type NodeProps } from '@xyflow/react'
+import type { Status } from '../api/types'
+import type { DeviceNode as DeviceNodeT } from '../model/flow'
+import { usedInterfaces } from '../model/rules'
+import { useEditor } from '../store/editor'
+import { DeviceIcon } from './DeviceIcons'
+
+export const NODE_WIDTH = 124
+export const ICON_BOX = 68
+/** Kablo uçlarının bağlandığı noktanın düğüm içindeki konumu (ikon merkezi). */
+export const NODE_CENTER = { x: NODE_WIDTH / 2, y: ICON_BOX / 2 }
+
+const STATUS_TEXT: Record<Status, string> = {
+  pending: 'Bekliyor',
+  deploying: 'Kuruluyor',
+  running: 'Çalışıyor',
+  error: 'Hata',
+  stopped: 'Durdu',
+}
+
+function summary(d: DeviceNodeT['data'], linked: number): string {
+  switch (d.kind) {
+    case 'pc':
+    case 'router': {
+      const ips = d.interfaces.filter((i) => i.ipv4)
+      if (ips.length === 0) return 'IP atanmadı'
+      const first = ips[0]
+      const more = ips.length > 1 ? ` +${ips.length - 1}` : ''
+      return `${first?.name} ${first?.ipv4}${more}`
+    }
+    case 'switch':
+      return `${linked}/${d.interfaces.length} bağlantı`
+    case 'internet':
+      return d.config.subnet || 'NAT · 10.255.0.0/24'
+  }
+}
+
+function DeviceNodeView({ id, data, selected }: NodeProps<DeviceNodeT>) {
+  const status = useEditor((s) => s.runtime.nodes[id] ?? (s.runtime.status === 'deploying' ? 'deploying' : 'stopped'))
+  const linked = useEditor((s) => usedInterfaces(s.edges, id).size)
+  const conn = useConnection()
+  const connecting = conn.inProgress
+
+  return (
+    <div className={`dnode kind-${data.kind} status-${status}${selected ? ' is-selected' : ''}`} style={{ width: NODE_WIDTH }}>
+      <div className="dnode-icon" style={{ width: ICON_BOX, height: ICON_BOX }}>
+        <DeviceIcon kind={data.kind} size={56} />
+        <span className="dnode-badge" role="img" aria-label={STATUS_TEXT[status]} title={STATUS_TEXT[status]} />
+        {/* Bağlantı başlatma noktası (sürükle). */}
+        <Handle id="out" type="source" position={Position.Right} className="dnode-port" aria-label={`${data.name} kablo bağla`} />
+      </div>
+      <div className="dnode-name">{data.name}</div>
+      <div className="dnode-sub" title={summary(data, linked)}>
+        {summary(data, linked)}
+      </div>
+      {/* Bırakma hedefi: yalnızca kablo sürüklenirken tüm düğümü kaplar. */}
+      <Handle
+        id="in"
+        type="target"
+        position={Position.Left}
+        className="dnode-drop"
+        style={{ pointerEvents: connecting ? 'all' : 'none' }}
+      />
+    </div>
+  )
+}
+
+export const DeviceNodeComponent = memo(DeviceNodeView)
