@@ -40,6 +40,9 @@ type Options struct {
 	// PasswordHash bcrypt karmasıdır; SessionSecret çerez imza anahtarıdır.
 	PasswordHash  string
 	SessionSecret []byte
+	// Credentials verilirse PasswordHash/SessionSecret yerine her istekte buradan okunur
+	// (parola `netlab passwd` ile değişince çalışan sunucuya anında yansısın diye).
+	Credentials func() (passwordHash string, sessionSecret []byte)
 	// DefaultImages /api/devicetypes için tür başına varsayılan imajdır (boş olabilir).
 	DefaultImages map[model.NodeKind]string
 	Logger        *slog.Logger
@@ -61,6 +64,14 @@ type Server struct {
 	bg         sync.WaitGroup // arka plan deploy'ları ve WebSocket işleyicileri
 
 	handler http.Handler
+}
+
+// creds güncel parola karmasını ve oturum anahtarını döner.
+func (s *Server) creds() (string, []byte) {
+	if s.o.Credentials != nil {
+		return s.o.Credentials()
+	}
+	return s.o.PasswordHash, s.o.SessionSecret
 }
 
 // New Server oluşturur.

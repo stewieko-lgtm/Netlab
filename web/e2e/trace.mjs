@@ -17,7 +17,9 @@ const SHOTS = process.env.SHOTS_DIR || path.join(os.tmpdir(), 'netlab-shots')
 const DOC_IMG = path.join(root, 'docs/img/trace.png')
 const PASSWORD = 'iz-testi-12345'
 mkdirSync(SHOTS, { recursive: true })
-mkdirSync(path.dirname(DOC_IMG), { recursive: true })
+// README görüntüsü yalnızca README_SHOTS=1 ile (docs/img/trace.png) yeniden üretilir.
+const README_SHOTS = process.env.README_SHOTS === '1'
+if (README_SHOTS) mkdirSync(path.dirname(DOC_IMG), { recursive: true })
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'netlab-e2e-trace-'))
 const bin = path.join(tmp, 'netlab')
@@ -214,7 +216,8 @@ async function main() {
   await page.getByTestId('hop-badge').first().waitFor({ timeout: 10000 })
   await shot('05-traceroute-animasyon')
   await capture
-  await p2.screenshot({ path: DOC_IMG })
+  if (README_SHOTS) await p2.screenshot({ path: DOC_IMG })
+  else await p2.screenshot({ path: path.join(SHOTS, 'doc-trace.png') })
   await page.waitForFunction(() => /Yol: pc1 → r1 → pc2 \(2 hop\)/.test(document.querySelector('[data-testid="trace-path"]')?.textContent ?? ''), null, { timeout: 15000 })
   const badges = await page.evaluate(() => [...document.querySelectorAll('[data-testid="hop-badge"]')].map((e) => e.textContent))
   console.log('rozetler:', badges.join(','))

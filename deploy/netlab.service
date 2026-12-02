@@ -1,0 +1,26 @@
+[Unit]
+Description=NetLab ağ emülatörü
+Documentation=https://github.com/stewieko-lgtm/netlab
+After=docker.service network-online.target
+Wants=docker.service network-online.target
+# Docker yeniden başlayınca (veya durunca) DOCKER-USER zincirindeki NetLab kuralları ve
+# konteynerler kaybolur. PartOf=, "systemctl restart docker" komutunun netlab'ı da
+# yeniden başlatmasını sağlar; netlab açılışta artık kaynakları temizler ve
+# kuralları yeniden kurar. (Requires= kullanılmadı: Docker kısa süre sorun yaşarsa
+# netlab'ın hemen öldürülmesi yerine "Restart=on-failure" devreye girer.)
+PartOf=docker.service
+
+[Service]
+Type=simple
+# root GEREKLİDİR: ağ ad alanları (netns), veth/bridge, nftables/iptables kuralları ve
+# konteyner süreçlerini host pid ad alanında sonlandırmak ayrıcalık ister.
+User=root
+ExecStart=/usr/local/bin/netlab serve -config /etc/netlab/config.json
+Restart=on-failure
+RestartSec=3
+# Durdururken SIGTERM ana sürece gider (açık lab'ları yıkar); süre dolarsa kalanlara SIGKILL.
+KillMode=mixed
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target
