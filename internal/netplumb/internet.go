@@ -244,9 +244,85 @@ func dhcpRange(p netip.Prefix) (start, end netip.Addr, mask string, err error) {
 	return toAddr(first), toAddr(last), toAddr(m).String(), nil
 }
 
+// DHCPHost bir MAC için sabit DHCP rezervasyonudur (dnsmasq --dhcp-host).
+type DHCPHost struct{ MAC, IP, Name string }
+
+// InternetOpts SetupInternetOpts seçenekleri.
+type InternetOpts struct {
+	Bridge string
+	CIDR   string // gateway/önek, ör. 10.255.0.1/24
+	Uplink string
+	Hosts  []DHCPHost // dnsmasq --dhcp-host=MAC,IP[,name]
+	// NoDHCPRange true ise dinamik havuz açılmaz; yalnızca Hosts rezervasyonları
+	// yanıtlanır (--dhcp-range=<ağ>,static).
+	NoDHCPRange bool
+}
+
+var macRe = regexp.MustCompile(`^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$`)
+var hostNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$`)
+
+// dnsmasqArgs dnsmasq komut satırı argümanlarını üretir (saf fonksiyon).
+// Rezervasyon IP'leri dinamik aralığın dışında olabilir; dnsmasq bunları ağ
+// aynı olduğu sürece kabul eder. NoDHCPRange=false iken aralık .100-.199 gibi
+// dhcpRange sonucudur; true iken <ağ>,static kullanılır.
+func dnsmasqArgs(o InternetOpts, dir string) ([]string, error) {
+	gw, err := netip.ParsePrefix(o.CIDR)
+	if err != nil || !gw.Addr().Is4() {
+		return nil, fmt.Errorf("cidr %q geçersiz (gateway/önek biçiminde IPv4 olmalı)", o.CIDR)
+	}
+	start, end, mask, err := dhcpRange(gw)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{
+		"--keep-in-foreground",
+		"--conf-file=/dev/null",
+		"--interface=" + o.Bridge,
+		"--bind-interfaces",
+		"--except-interface=lo",
+	}
+	if o.NoDHCPRange {
+		args = append(args, fmt.Sprintf("--dhcp-range=%s,static,%s,12h", gw.Masked().Addr(), mask))
+	} else {
+		args = append(args, fmt.Sprintf("--dhcp-range=%s,%s,%s,12h", start, end, mask))
+	}
+	for _, hst := range o.Hosts {
+		if !macRe.MatchString(hst.MAC) {
+			return nil, fmt.Errorf("dhcp-host MAC %q geçersiz", hst.MAC)
+		}
+		ip, err := netip.ParseAddr(hst.IP)
+		if err != nil || !gw.Masked().Contains(ip) {
+			return nil, fmt.Errorf("dhcp-host IP %q %s ağında değil", hst.IP, gw.Masked())
+		}
+		v := hst.MAC + "," + hst.IP
+		if hst.Name != "" {
+			if !hostNameRe.MatchString(hst.Name) {
+				return nil, fmt.Errorf("dhcp-host adı %q geçersiz", hst.Name)
+			}
+			v += "," + hst.Name
+		}
+		args = append(args, "--dhcp-host="+v)
+	}
+	return append(args,
+		"--dhcp-option=option:router,"+gw.Addr().String(),
+		"--dhcp-option=option:dns-server,"+gw.Addr().String(),
+		"--dhcp-leasefile="+filepath.Join(dir, "dnsmasq.leases"),
+		"--no-resolv",
+		"--no-hosts",
+		"--server=1.1.1.1",
+		"--pid-file="+filepath.Join(dir, "dnsmasq.pid"),
+	), nil
+}
+
 // SetupInternet bridge'i kurar, cidr'deki gateway adresini atar, IP iletimini ve
 // uplinkIf üzerinden NAT'ı açar, dnsmasq (DHCP+DNS) başlatır.
 func SetupInternet(bridge string, cidr string, uplinkIf string) (h *InternetHandle, err error) {
+	return SetupInternetOpts(InternetOpts{Bridge: bridge, CIDR: cidr, Uplink: uplinkIf})
+}
+
+// SetupInternetOpts SetupInternet'in seçenekli sürümüdür (DHCP rezervasyonları vb.).
+func SetupInternetOpts(o InternetOpts) (h *InternetHandle, err error) {
+	bridge, cidr, uplinkIf := o.Bridge, o.CIDR, o.Uplink
 	gw, err := netip.ParsePrefix(cidr)
 	if err != nil || !gw.Addr().Is4() {
 		return nil, fmt.Errorf("cidr %q geçersiz (gateway/önek biçiminde IPv4 olmalı)", cidr)
@@ -258,8 +334,7 @@ func SetupInternet(bridge string, cidr string, uplinkIf string) (h *InternetHand
 	if err := checkName(uplinkIf); err != nil {
 		return nil, err
 	}
-	start, end, mask, err := dhcpRange(gw)
-	if err != nil {
+	if _, err := dnsmasqArgs(o, ""); err != nil { // erken doğrulama
 		return nil, err
 	}
 	dnsmasq, err := exec.LookPath("dnsmasq")
@@ -321,21 +396,11 @@ add rule ip %[1]s %[6]s oifname "%[5]s" ct state established,related accept comm
 		return
 	}
 	pidFile := filepath.Join(h.dir, "dnsmasq.pid")
-	cmd := exec.Command(dnsmasq,
-		"--keep-in-foreground",
-		"--conf-file=/dev/null",
-		"--interface="+bridge,
-		"--bind-interfaces",
-		"--except-interface=lo",
-		fmt.Sprintf("--dhcp-range=%s,%s,%s,12h", start, end, mask),
-		"--dhcp-option=option:router,"+gw.Addr().String(),
-		"--dhcp-option=option:dns-server,"+gw.Addr().String(),
-		"--dhcp-leasefile="+filepath.Join(h.dir, "dnsmasq.leases"),
-		"--no-resolv",
-		"--no-hosts",
-		"--server=1.1.1.1",
-		"--pid-file="+pidFile,
-	)
+	args, err := dnsmasqArgs(o, h.dir)
+	if err != nil {
+		return
+	}
+	cmd := exec.Command(dnsmasq, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err = cmd.Start(); err != nil {

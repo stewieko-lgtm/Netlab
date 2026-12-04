@@ -1,11 +1,14 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react'
 import { useEditor } from '../store/editor'
-import { BOTTOM_MIN, isNarrow, useUi } from '../store/ui'
+import { BOTTOM_MIN, isNarrow, useUi, type ConsoleTab } from '../store/ui'
 import { TracePanel } from './TracePanel'
 
 const TAB_BAR = 44
+const VncConsole = lazy(() => import('./VncConsole').then((m) => ({ default: m.VncConsole })))
 // xterm büyük olduğundan yalnızca ilk konsol açılınca yüklenir.
 const ConsoleTerm = lazy(() => import('./ConsoleTerm').then((m) => ({ default: m.ConsoleTerm })))
+
+const tabTitle = (c: ConsoleTab) => (c.type === 'vnc' ? `${c.name} (grafik)` : c.name)
 
 /**
  * Alt panel: "Paket İzi" sekmesi ve düğüm başına konsol sekmeleri. Katlanabilir (yalnız sekme çubuğu kalır),
@@ -87,9 +90,9 @@ export function BottomPanel({ labId }: { labId: string }) {
         {consoles.map((c) => (
           <span key={c.key} className="bottom-tab-wrap" data-active={tab === c.key}>
             <button type="button" role="tab" aria-selected={tab === c.key} className="bottom-tab" onClick={() => select(c.key)}>
-              {c.name}
+              {tabTitle(c)}
             </button>
-            <button type="button" className="bottom-tab-close" aria-label={`${c.name} konsolunu kapat`} onClick={() => closeConsole(c.key)}>
+            <button type="button" className="bottom-tab-close" aria-label={`${tabTitle(c)} konsolunu kapat`} onClick={() => closeConsole(c.key)}>
               ×
             </button>
           </span>
@@ -111,7 +114,11 @@ export function BottomPanel({ labId }: { labId: string }) {
           {consoles.map((c) => (
             <div key={c.key} className="bottom-pane bottom-pane-console" hidden={tab !== c.key}>
               <Suspense fallback={<p className="muted tempty">Konsol yükleniyor…</p>}>
-                <ConsoleTerm labId={labId} nodeId={c.nodeId} active={open && tab === c.key} />
+                {c.type === 'vnc' ? (
+                  <VncConsole labId={labId} nodeId={c.nodeId} active={open && tab === c.key} />
+                ) : (
+                  <ConsoleTerm labId={labId} nodeId={c.nodeId} active={open && tab === c.key} />
+                )}
               </Suspense>
             </div>
           ))}

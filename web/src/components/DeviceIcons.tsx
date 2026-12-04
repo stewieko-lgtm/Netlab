@@ -90,7 +90,88 @@ export function InternetIcon({ size = 56 }: IconProps): JSX.Element {
   )
 }
 
-export function DeviceIcon({ kind, size }: { kind: Kind; size?: number }): JSX.Element {
+type Shape = 'switch' | 'router' | 'firewall' | 'server' | 'mgmt' | 'generic'
+
+/** Jenerik şekil + marka rengi (logo içermez). */
+const VM_ICONS: Record<string, { shape: Shape; color: string }> = {
+  'juniper-switch': { shape: 'switch', color: '#2fa36b' },
+  'juniper-router': { shape: 'router', color: '#2a9bb0' },
+  'juniper-firewall': { shape: 'firewall', color: '#2477b8' },
+  'juniper-mgmt': { shape: 'mgmt', color: '#4f9a8f' },
+  'cisco-router': { shape: 'router', color: '#1d8fd1' },
+  'cisco-switch': { shape: 'switch', color: '#1d8fd1' },
+  'cisco-server': { shape: 'server', color: '#3b6fc4' },
+  mikrotik: { shape: 'router', color: '#5b6573' },
+  fortinet: { shape: 'firewall', color: '#e0392d' },
+}
+
+function VmShape({ shape }: { shape: Shape }): JSX.Element {
+  switch (shape) {
+    case 'switch':
+      return (
+        <>
+          <rect x="5" y="20" width="54" height="24" rx="4" fill="currentColor" fillOpacity="0.16" />
+          <path d="M12 30 H20 M12 36 H20 M26 30 H34 M26 36 H34 M40 30 H48 M40 36 H48" strokeWidth="2" opacity="0.8" />
+          <circle cx="53" cy="27" r="1.6" fill="currentColor" stroke="none" />
+        </>
+      )
+    case 'router':
+      return (
+        <>
+          <path d="M8 26 V42 C8 48 19 53 32 53 C45 53 56 48 56 42 V26" fill="currentColor" fillOpacity="0.14" />
+          <ellipse cx="32" cy="26" rx="24" ry="10" fill="currentColor" fillOpacity="0.22" />
+          <path d="M20 26 H44 M36 22 L44 26 L36 30" strokeWidth="2.2" />
+        </>
+      )
+    case 'firewall':
+      return (
+        <>
+          <rect x="7" y="12" width="50" height="40" rx="3" fill="currentColor" fillOpacity="0.14" />
+          <path d="M7 25 H57 M7 38 H57 M22 12 V25 M42 12 V25 M32 25 V38 M16 38 V52 M48 38 V52" strokeWidth="2.2" />
+        </>
+      )
+    case 'server':
+      return (
+        <>
+          <rect x="10" y="9" width="44" height="14" rx="3" fill="currentColor" fillOpacity="0.18" />
+          <rect x="10" y="25" width="44" height="14" rx="3" fill="currentColor" fillOpacity="0.14" />
+          <rect x="10" y="41" width="44" height="14" rx="3" fill="currentColor" fillOpacity="0.18" />
+          <path d="M16 16 H30 M16 32 H30 M16 48 H30" strokeWidth="2" opacity="0.8" />
+          <circle cx="46" cy="16" r="1.8" fill="currentColor" stroke="none" />
+          <circle cx="46" cy="32" r="1.8" fill="currentColor" stroke="none" />
+          <circle cx="46" cy="48" r="1.8" fill="currentColor" stroke="none" />
+        </>
+      )
+    case 'mgmt':
+      return (
+        <>
+          <rect x="8" y="12" width="48" height="32" rx="4" fill="currentColor" fillOpacity="0.14" />
+          <circle cx="32" cy="28" r="7" strokeWidth="2.2" />
+          <path d="M32 17 V21 M32 35 V39 M21 28 H25 M39 28 H43 M24 20 L27 23 M37 33 L40 36 M40 20 L37 23 M27 33 L24 36" strokeWidth="2" />
+          <path d="M24 52 H40 M32 44 V52" />
+        </>
+      )
+    default:
+      return (
+        <>
+          <path d="M32 8 L54 20 V44 L32 56 L10 44 V20 Z" fill="currentColor" fillOpacity="0.14" />
+          <path d="M10 20 L32 32 L54 20 M32 32 V56" strokeWidth="2.2" />
+        </>
+      )
+  }
+}
+
+/** vm düğümü ikonu; bilinmeyen `icon` için jenerik "vm" kutusu. */
+export function VmIcon({ icon, size = 56 }: IconProps & { icon?: string }): JSX.Element {
+  const def = (icon && VM_ICONS[icon]) || { shape: 'generic' as Shape, color: '' }
+  return (
+    <svg {...common} width={size} height={size} style={def.color ? { color: def.color } : undefined}>
+      <VmShape shape={def.shape} />
+    </svg>
+  )
+}
+
+export function DeviceIcon({ kind, size, icon }: { kind: Kind; size?: number; icon?: string }): JSX.Element {
   switch (kind) {
     case 'pc':
       return <PcIcon size={size} />
@@ -100,5 +181,7 @@ export function DeviceIcon({ kind, size }: { kind: Kind; size?: number }): JSX.E
       return <SwitchIcon size={size} />
     case 'internet':
       return <InternetIcon size={size} />
+    case 'vm':
+      return <VmIcon icon={icon} size={size} />
   }
 }

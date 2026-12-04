@@ -1,0 +1,85 @@
+package qemurt
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	rt "github.com/stewieko-lgtm/netlab/internal/runtime"
+)
+
+func testPaths() Paths {
+	return Paths{Node: "r1", Dir: "/v/lab/r1", Disk: "/v/lab/r1/overlay.qcow2", Hash: [2]byte{0xab, 0xcd}}
+}
+
+func TestBuildArgsKVMBasic(t *testing.T) {
+	spec := &rt.VMSpec{CPUs: 2, RAMMB: 1024, DiskBus: "virtio", NICModel: "virtio-net-pci",
+		SMBIOS: []string{"type=1,product=VM-VMX"}, ExtraArgs: []string{"-rtc", "base=utc"}}
+	got := BuildArgs(spec, testPaths(), "kvm")
+	want := []string{
+		"-name", "r1", "-machine", "pc,accel=kvm", "-cpu", "host", "-smp", "2", "-m", "1024",
+		"-smbios", "type=1,product=VM-VMX",
+		"-nodefaults", "-no-user-config", "-display", "none",
+		"-serial", "unix:/v/lab/r1/serial.sock,server=on,wait=off",
+		"-monitor", "unix:/v/lab/r1/mon.sock,server=on,wait=off",
+		"-pidfile", "/v/lab/r1/qemu.pid",
+		"-vga", "none",
+		"-drive", "file=/v/lab/r1/overlay.qcow2,if=virtio,format=qcow2,cache=writeback",
+		"-rtc", "base=utc",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestBuildArgsTCGIDEISOVNCNics(t *testing.T) {
+	spec := &rt.VMSpec{CPUs: 1, RAMMB: 256, Machine: "q35", DiskBus: "ide", ISO: true, VNC: true,
+		MgmtNIC: true, MgmtMAC: "52:54:00:00:00:01", NICModel: "e1000",
+		IfNames: []string{"eth1", "eth2", "eth3"}}
+	p := testPaths()
+	p.ISO = "/img/install.iso"
+	got := strings.Join(BuildArgs(spec, p, "tcg"), " ")
+	want := "-name r1 -machine q35,accel=tcg -cpu max -smp 1 -m 256 " +
+		"-nodefaults -no-user-config -display none " +
+		"-serial unix:/v/lab/r1/serial.sock,server=on,wait=off " +
+		"-monitor unix:/v/lab/r1/mon.sock,server=on,wait=off -pidfile /v/lab/r1/qemu.pid " +
+		"-vnc unix:/v/lab/r1/vnc.sock -vga std " +
+		"-drive file=/v/lab/r1/overlay.qcow2,if=ide,format=qcow2,cache=writeback " +
+		"-drive file=/img/install.iso,media=cdrom,readonly=on,if=ide -boot order=cd,once=d " +
+		"-netdev tap,id=nm,ifname=tm,script=no,downscript=no -device e1000,netdev=nm,mac=52:54:00:00:00:01 " +
+		"-netdev tap,id=n0,ifname=t0,script=no,downscript=no -device e1000,netdev=n0,mac=52:54:00:ab:cd:00 " +
+		"-netdev tap,id=n1,ifname=t1,script=no,downscript=no -device e1000,netdev=n1,mac=52:54:00:ab:cd:01 " +
+		"-netdev tap,id=n2,ifname=t2,script=no,downscript=no -device e1000,netdev=n2,mac=52:54:00:ab:cd:02"
+	if got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestBuildArgsSATAAndCPU(t *testing.T) {
+	spec := &rt.VMSpec{CPUs: 1, RAMMB: 128, DiskBus: "sata", CPU: "Haswell"}
+	got := strings.Join(BuildArgs(spec, testPaths(), "tcg"), " ")
+	if !strings.Contains(got, "-cpu Haswell ") {
+		t.Errorf("açık cpu korunmalı: %s", got)
+	}
+	want := "-device ahci,id=ahci -drive id=d0,if=none,file=/v/lab/r1/overlay.qcow2,format=qcow2,cache=writeback -device ide-hd,drive=d0,bus=ahci.0"
+	if !strings.Contains(got, want) {
+		t.Errorf("sata bulunamadı: %s", got)
+	}
+}
+
+func TestDeterministicNames(t *testing.T) {
+	if dataMAC([2]byte{1, 2}, 3) != "52:54:00:01:02:03" {
+		t.Error("mac")
+	}
+	a, b := nodeHash("lab1", "r1"), nodeHash("lab1", "r1")
+	if a != b || a == nodeHash("lab1", "r2") {
+		t.Error("hash deterministik/ayırt edici olmalı")
+	}
+	n := nsName("lab1", "r1", 0)
+	if !nsNameRe.MatchString(n) || len(n) != 15 {
+		t.Errorf("ad deseni: %s", n)
+	}
+	if n != nsName("lab1", "r1", 0) || n == nsName("lab1", "r1", 1) {
+		t.Error("ad deterministik, tuz farklı olmalı")
+	}
+}

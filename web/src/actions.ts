@@ -3,6 +3,8 @@ import type { Topology } from './api/types'
 import { validateNodes } from './model/rules'
 import { useEditor } from './store/editor'
 import { useUi } from './store/ui'
+import { defaultConsoleKind, hasConsole, webUrl, type ConsoleKind } from './model/console'
+import { findVmType } from './model/vm'
 
 const toast = (text: string, kind: 'error' | 'info' = 'error') => useUi.getState().showToast(text, kind)
 
@@ -67,19 +69,38 @@ export async function stopLab(): Promise<void> {
   }
 }
 
-/** Konsolu açılabilen türler (sunucu yalnızca çalışan pc/router için izin verir). */
-export function hasConsole(kind: string): boolean {
-  return kind === 'pc' || kind === 'router'
-}
+export { hasConsole }
 
-/** Düğüm için konsol sekmesi açar; lab çalışmıyorsa açıklayıcı bir ileti gösterir. */
-export function openConsoleFor(nodeId: string): void {
+/** Düğüm için konsol sekmesi açar (tür verilmezse varsayılan); lab çalışmıyorsa açıklayıcı bir ileti gösterir. */
+export function openConsoleFor(nodeId: string, type?: ConsoleKind): void {
   const st = useEditor.getState()
   const n = st.nodes.find((x) => x.id === nodeId)
   if (!n || !hasConsole(n.data.kind)) return
-  if (st.runtime.status !== 'running') {
+  const s = st.runtime.nodes[nodeId]
+  const ok = n.data.kind === 'vm' ? st.runtime.status === 'running' || s === 'booting' || s === 'running' : st.runtime.status === 'running'
+  if (!ok) {
     toast('Konsol için lab çalışıyor olmalı; önce Başlat\'a basın.', 'info')
     return
   }
-  useUi.getState().openConsole(nodeId, n.data.name || nodeId)
+  const vt = n.data.kind === 'vm' ? findVmType(st.deviceTypes, n.data.template) : undefined
+  const kind = type ?? defaultConsoleKind(n.data.kind, vt, n.data.config)
+  useUi.getState().openConsole(nodeId, n.data.name || nodeId, kind)
+}
+
+/** Cihazın web arayüzünü açar: boş sekme önce açılır (popup engelleyici), POST sonrası adres atanır. */
+export async function openWebUi(nodeId: string): Promise<string | null> {
+  const id = useEditor.getState().meta?.id
+  if (!id) return null
+  const w = window.open('about:blank', '_blank')
+  if (w) w.opener = null
+  try {
+    const r = await api.openWeb(id, nodeId)
+    const url = webUrl(r.scheme, location.hostname, r.port)
+    if (w) w.location.href = url
+    else window.open(url, '_blank', 'noopener')
+    return r.scheme
+  } catch (e) {
+    w?.close()
+    throw e
+  }
 }

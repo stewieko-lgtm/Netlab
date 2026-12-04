@@ -30,12 +30,13 @@ import { ConnectDialog } from './ConnectDialog'
 import { DeviceNodeComponent, NODE_CENTER } from './DeviceNode'
 import { Inspector } from './Inspector'
 import { PacketLayer } from './PacketLayer'
-import { DND_MIME, Palette } from './Palette'
+import { DND_MIME, DND_MIME_LEGACY, Palette } from './Palette'
+import { parseDnd } from '../model/vm'
 import { TopBar } from './TopBar'
 
 const nodeTypes = { device: DeviceNodeComponent }
 const edgeTypes = { cable: CableEdgeComponent }
-const KIND_COLOR: Record<Kind, string> = { pc: '#4c9aff', router: '#ff9f43', switch: '#3ddc97', internet: '#a78bfa' }
+const KIND_COLOR: Record<Kind, string> = { pc: '#4c9aff', router: '#ff9f43', switch: '#3ddc97', internet: '#a78bfa', vm: '#2fb3a5' }
 
 function handleMessage(labId: string, m: WsMessage): void {
   const ed = useEditor.getState()
@@ -186,26 +187,26 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
   )
 
   const onDragOver = (e: DragEvent) => {
-    if (e.dataTransfer.types.includes(DND_MIME)) {
+    if (e.dataTransfer.types.includes(DND_MIME) || e.dataTransfer.types.includes(DND_MIME_LEGACY)) {
       e.preventDefault()
       e.dataTransfer.dropEffect = locked ? 'none' : 'copy'
     }
   }
   const onDrop = (e: DragEvent) => {
-    const kind = e.dataTransfer.getData(DND_MIME) as Kind
-    if (!kind || loading) return
+    const dnd = parseDnd((m) => e.dataTransfer.getData(m))
+    if (!dnd || loading || !['pc', 'router', 'switch', 'internet', 'vm'].includes(dnd.kind)) return
     e.preventDefault()
     const p = screenToFlowPosition({ x: e.clientX, y: e.clientY })
-    addNode(kind, { x: p.x - NODE_CENTER.x, y: p.y - NODE_CENTER.y })
+    addNode(dnd.kind as Kind, { x: p.x - NODE_CENTER.x, y: p.y - NODE_CENTER.y }, dnd.template)
   }
-  const addAtCenter = (kind: Kind) => {
+  const addAtCenter = (kind: Kind, template?: string) => {
     if (loading) return
     const r = wrapRef.current?.getBoundingClientRect()
     if (!r) return
     const p = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 })
     // Aynı noktaya art arda eklenen cihazlar üst üste binmesin.
     const pos = freePosition(useEditor.getState().nodes.map((n) => n.position), { x: p.x - NODE_CENTER.x, y: p.y - NODE_CENTER.y })
-    addNode(kind, pos)
+    addNode(kind, pos, template)
   }
 
   if (loadError) {

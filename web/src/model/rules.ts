@@ -2,6 +2,7 @@ import type { Kind } from '../api/types'
 import type { CableEdge, DeviceNode } from './flow'
 import { validateGateway, validateIfaceIP, validateSubnet } from './ipv4'
 import { validID } from './ids'
+import { MGMT_IF } from './vm'
 
 /** Düğümün kablo bağlı arayüz adları. */
 export function usedInterfaces(edges: CableEdge[], nodeId: string): Set<string> {
@@ -16,7 +17,7 @@ export function usedInterfaces(edges: CableEdge[], nodeId: string): Set<string> 
 /** Boştaki arayüz adları (tanım sırasıyla). */
 export function freeInterfaces(node: DeviceNode, edges: CableEdge[]): string[] {
   const used = usedInterfaces(edges, node.id)
-  return node.data.interfaces.map((i) => i.name).filter((n) => !used.has(n))
+  return node.data.interfaces.map((i) => i.name).filter((n) => !used.has(n) && !(node.data.kind === 'vm' && n === MGMT_IF))
 }
 
 export type Check = { ok: true } | { ok: false; reason: string }

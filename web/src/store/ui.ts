@@ -30,7 +30,7 @@ interface UiState {
   setBottomTab: (t: string) => void
   consoles: ConsoleTab[]
   /** Düğüm için konsol sekmesi açar (varsa ona geçer) ve paneli açar. */
-  openConsole: (nodeId: string, name: string) => void
+  openConsole: (nodeId: string, name: string, type?: 'serial' | 'vnc') => void
   closeConsole: (key: string) => void
   clearConsoles: () => void
   /** Dar ekranda sağ panel (alt sayfa) açık mı. */
@@ -45,6 +45,7 @@ export interface ConsoleTab {
   key: string
   nodeId: string
   name: string
+  type: 'serial' | 'vnc'
 }
 
 const HKEY = 'netlab-bottom-h'
@@ -94,14 +95,14 @@ export const useUi = create<UiState>((set, get) => ({
   bottomTab: 'trace',
   setBottomTab: (bottomTab) => set({ bottomTab }),
   consoles: [],
-  openConsole: (nodeId, name) => {
-    const ex = get().consoles.find((c) => c.nodeId === nodeId)
+  openConsole: (nodeId, name, type = 'serial') => {
+    const ex = get().consoles.find((c) => c.nodeId === nodeId && c.type === type)
     if (ex) {
       set({ bottomTab: ex.key, bottomPanelOpen: true, ...(isNarrow() ? { inspectorOpen: false } : {}) })
       return
     }
     const key = `console-${++consoleSeq}`
-    set((s) => ({ consoles: [...s.consoles, { key, nodeId, name }], bottomTab: key, bottomPanelOpen: true, ...(isNarrow() ? { inspectorOpen: false } : {}) }))
+    set((s) => ({ consoles: [...s.consoles, { key, nodeId, name, type }], bottomTab: key, bottomPanelOpen: true, ...(isNarrow() ? { inspectorOpen: false } : {}) }))
   },
   closeConsole: (key) =>
     set((s) => ({

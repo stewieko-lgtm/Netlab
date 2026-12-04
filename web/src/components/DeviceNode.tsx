@@ -4,6 +4,7 @@ import type { Status } from '../api/types'
 import type { DeviceNode as DeviceNodeT } from '../model/flow'
 import { usedInterfaces } from '../model/rules'
 import { useEditor } from '../store/editor'
+import { findVmType } from '../model/vm'
 import { openConsoleFor } from '../actions'
 import { DeviceIcon } from './DeviceIcons'
 
@@ -15,12 +16,13 @@ export const NODE_CENTER = { x: NODE_WIDTH / 2, y: ICON_BOX / 2 }
 const STATUS_TEXT: Record<Status, string> = {
   pending: 'Bekliyor',
   deploying: 'Kuruluyor',
+  booting: 'Açılıyor…',
   running: 'Çalışıyor',
   error: 'Hata',
   stopped: 'Durdu',
 }
 
-function summary(d: DeviceNodeT['data'], linked: number): string {
+function summary(d: DeviceNodeT['data'], linked: number, vmLabel?: string): string {
   switch (d.kind) {
     case 'pc':
     case 'router': {
@@ -34,26 +36,30 @@ function summary(d: DeviceNodeT['data'], linked: number): string {
       return `${linked}/${d.interfaces.length} bağlantı`
     case 'internet':
       return d.config.subnet || 'NAT · 10.255.0.0/24'
+    case 'vm':
+      return vmLabel || d.template || 'VM'
   }
 }
 
 function DeviceNodeView({ id, data, selected }: NodeProps<DeviceNodeT>) {
   const status = useEditor((s) => s.runtime.nodes[id] ?? (s.runtime.status === 'deploying' ? 'deploying' : 'stopped'))
   const linked = useEditor((s) => usedInterfaces(s.edges, id).size)
+  const vt = useEditor((s) => (data.kind === 'vm' ? findVmType(s.deviceTypes, data.template) : undefined))
+  const sub = summary(data, linked, vt?.label)
   const conn = useConnection()
   const connecting = conn.inProgress
 
   return (
     <div className={`dnode kind-${data.kind} status-${status}${selected ? ' is-selected' : ''}`} style={{ width: NODE_WIDTH }} onDoubleClick={() => openConsoleFor(id)}>
       <div className="dnode-icon" style={{ width: ICON_BOX, height: ICON_BOX }}>
-        <DeviceIcon kind={data.kind} size={56} />
+        <DeviceIcon kind={data.kind} icon={vt?.icon} size={56} />
         <span className="dnode-badge" role="img" aria-label={STATUS_TEXT[status]} title={STATUS_TEXT[status]} />
         {/* Bağlantı başlatma noktası (sürükle). */}
         <Handle id="out" type="source" position={Position.Right} className="dnode-port" aria-label={`${data.name} kablo bağla`} />
       </div>
       <div className="dnode-name">{data.name}</div>
-      <div className="dnode-sub" title={summary(data, linked)}>
-        {summary(data, linked)}
+      <div className="dnode-sub" title={sub}>
+        {sub}
       </div>
       {/* Bırakma hedefi: yalnızca kablo sürüklenirken tüm düğümü kaplar. */}
       <Handle

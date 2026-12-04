@@ -13,11 +13,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/stewieko-lgtm/netlab/internal/images"
 	"github.com/stewieko-lgtm/netlab/internal/lab"
 	"github.com/stewieko-lgtm/netlab/internal/model"
 	rt "github.com/stewieko-lgtm/netlab/internal/runtime"
 	"github.com/stewieko-lgtm/netlab/internal/store"
+	"github.com/stewieko-lgtm/netlab/internal/templates"
 	"github.com/stewieko-lgtm/netlab/internal/trace"
+	"github.com/stewieko-lgtm/netlab/internal/webproxy"
 )
 
 // MaxBodyBytes istek gövdesi sınırıdır.
@@ -46,6 +49,15 @@ type Options struct {
 	// DefaultImages /api/devicetypes için tür başına varsayılan imajdır (boş olabilir).
 	DefaultImages map[model.NodeKind]string
 	Logger        *slog.Logger
+	// Images imaj kütüphanesidir (nil ise imaj uçları 503 döner).
+	Images *images.Library
+	// Templates şablon kataloğudur (nil ise şablon doğrulaması atlanır).
+	Templates *templates.Cat
+	// MaxUploadBytes tek yüklemenin en büyük boyutudur (0 = sınırsız).
+	MaxUploadBytes int64
+	// WebProxy VM web arayüzü TCP proxy havuzudur (nil ise web ucu 503 döner).
+	// Lab durunca/yıkılınca havuzdaki lab portları Server tarafından kapatılır.
+	WebProxy *webproxy.Pool
 	// Now testlerde saati değiştirmek içindir (nil ise time.Now).
 	Now func() time.Time
 }
@@ -64,6 +76,9 @@ type Server struct {
 	bg         sync.WaitGroup // arka plan deploy'ları ve WebSocket işleyicileri
 
 	handler http.Handler
+
+	// webTarget web proxy hedefini üretir (testlerde değiştirilebilir).
+	webTarget func(ip string, port int) string
 }
 
 // creds güncel parola karmasını ve oturum anahtarını döner.
@@ -83,9 +98,11 @@ func New(o Options) *Server {
 	if s.now == nil {
 		s.now = time.Now
 	}
+	s.webTarget = webTargetAddr
 	s.login = newRateLimiter(10, time.Minute, s.now)
 	s.baseCtx, s.baseCancel = context.WithCancel(context.Background())
 
+	s.watchWebProxy()
 	mux := http.NewServeMux()
 	s.routes(mux)
 	s.handler = securityHeaders(limitBody(s.csrf(mux)))
@@ -119,8 +136,19 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.Handle("POST /api/labs/{id}/destroy", a(s.handleDestroy))
 	mux.Handle("GET /api/labs/{id}/state", a(s.handleState))
 
+	mux.Handle("POST /api/uploads", a(s.handleNewUpload))
+	mux.Handle("GET /api/uploads/{id}", a(s.handleGetUpload))
+	mux.Handle("PUT /api/uploads/{id}", a(s.handlePutChunk))
+	mux.Handle("POST /api/uploads/{id}/complete", a(s.handleCompleteUpload))
+	mux.Handle("DELETE /api/uploads/{id}", a(s.handleAbortUpload))
+	mux.Handle("GET /api/images", a(s.handleListImages))
+	mux.Handle("PATCH /api/images/{id}", a(s.handlePatchImage))
+	mux.Handle("DELETE /api/images/{id}", a(s.handleDeleteImage))
+
 	mux.Handle("GET /ws/events", a(s.handleWSEvents))
 	mux.Handle("GET /ws/console/{lab}/{node}", a(s.handleWSConsole))
+	mux.Handle("GET /ws/vnc/{lab}/{node}", a(s.handleWSVNC))
+	mux.Handle("POST /api/labs/{id}/nodes/{node}/web", a(s.handleNodeWeb))
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Böyle bir uç yok.")
@@ -154,7 +182,11 @@ func securityHeaders(next http.Handler) http.Handler {
 func limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil {
-			r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
+			max := int64(MaxBodyBytes)
+			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/uploads/") {
+				max = MaxChunkBytes + 1024
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, max)
 		}
 		next.ServeHTTP(w, r)
 	})

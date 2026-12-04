@@ -9,6 +9,7 @@ export function toFlowNode(n: ApiNode): DeviceNode {
     data: {
       name: n.name,
       kind: n.kind,
+      template: n.template,
       image: n.image,
       interfaces: n.interfaces.map((i) => ({ ...i })),
       config: { ...(n.config ?? {}) },
@@ -49,6 +50,7 @@ export function fromFlowNode(n: DeviceNode): ApiNode {
     y: Math.round(n.position.y),
     interfaces: n.data.interfaces.map((i) => (i.ipv4 ? { name: i.name, ipv4: i.ipv4.trim() } : { name: i.name })),
   }
+  if (n.data.template) out.template = n.data.template
   if (n.data.image) out.image = n.data.image
   if (Object.keys(config).length > 0) out.config = config
   return out

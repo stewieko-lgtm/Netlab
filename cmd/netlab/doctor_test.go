@@ -37,8 +37,13 @@ func healthyEnv(t *testing.T) (env, string) {
 		t.Fatal(err)
 	}
 	return env{
-		Geteuid:  func() int { return 0 },
-		ReadFile: func(string) ([]byte, error) { return []byte("1\n"), nil },
+		Geteuid: func() int { return 0 },
+		ReadFile: func(p string) ([]byte, error) {
+			if p == "/proc/meminfo" {
+				return []byte("MemTotal:       16384000 kB\nMemFree: 1 kB\n"), nil
+			}
+			return []byte("1\n"), nil
+		},
 		Stat: func(p string) (os.FileInfo, error) {
 			if p == path {
 				return os.Stat(p)
@@ -46,7 +51,11 @@ func healthyEnv(t *testing.T) (env, string) {
 			if p == "/run/systemd/system" {
 				return fakeFI{}, nil
 			}
-			return nil, os.ErrNotExist // /dev/kvm, wireless yok
+			switch p {
+			case "/dev/kvm", "/dev/net/tun":
+				return fakeFI{}, nil
+			}
+			return nil, os.ErrNotExist // wireless, imaj dizini yok
 		},
 		LookPath:   func(b string) (string, error) { return "/usr/bin/" + b, nil },
 		Run:        func(string, ...string) (string, error) { return "active\n", nil },
@@ -58,7 +67,9 @@ func healthyEnv(t *testing.T) (env, string) {
 			c, _ := net.Pipe()
 			return c, nil
 		},
-		Listen: func(string) error { return errors.New("kullanımda") },
+		Listen:    func(string) error { return errors.New("kullanımda") },
+		OpenRW:    func(string) error { return nil },
+		FreeBytes: func(string) (uint64, error) { return 100 << 30, nil },
 	}, path
 }
 
@@ -76,7 +87,7 @@ func TestDoctorHealthy(t *testing.T) {
 		t.Fatalf("beklenmedik: %d\n%s", code, out)
 	}
 	for _, s := range []string{"root olarak", "Parola tanımlı", "izinleri 0600", "Docker API erişilebilir",
-		"netlab/alpine-pc:latest imajı var", "dnsmasq var", "ip_forward", "Uplink arayüzü ens33", "İnternete çıkış var", "/dev/kvm yok", "dinliyor", "Her şey yolunda"} {
+		"netlab/alpine-pc:latest imajı var", "dnsmasq var", "ip_forward", "Uplink arayüzü ens33", "İnternete çıkış var", "qemu-img var", "/dev/kvm var ve erişilebilir", "KVM nested etkin", "/dev/net/tun var", "boş alan var", "Toplam bellek: 15.6 GiB", "dinliyor", "Her şey yolunda"} {
 		if !strings.Contains(out, s) {
 			t.Errorf("çıktıda %q yok:\n%s", s, out)
 		}
@@ -146,6 +157,59 @@ func TestDoctorFailures(t *testing.T) {
 			[]string{"⚠ Uplink"}, 0},
 		{"servis dinlemiyor", func(e *env, _ string) { e.Listen = func(string) error { return nil } },
 			[]string{"⚠ NetLab şu an", "journalctl -u netlab"}, 0},
+		{"qemu yok", func(e *env, _ string) {
+			e.LookPath = func(b string) (string, error) {
+				if strings.HasPrefix(b, "qemu") {
+					return "", errors.New("yok")
+				}
+				return "/usr/bin/" + b, nil
+			}
+		}, []string{"⚠ qemu-system-x86_64 bulunamadı", "⚠ qemu-img bulunamadı", "sudo apt install qemu-system-x86 qemu-utils"}, 0},
+		{"kvm yok", func(e *env, _ string) {
+			st := e.Stat
+			e.Stat = func(p string) (os.FileInfo, error) {
+				if p == "/dev/kvm" {
+					return nil, os.ErrNotExist
+				}
+				return st(p)
+			}
+		}, []string{"⚠ /dev/kvm yok: KVM yok — sanal sunucuda iç içe sanallaştırma", "vJunos/vSRX çalışmaz"}, 0},
+		{"kvm erişilemez", func(e *env, _ string) { e.OpenRW = func(string) error { return errors.New("izin yok") } },
+			[]string{"⚠ /dev/kvm okunamıyor/yazılamıyor", "kvm grubuna"}, 0},
+		{"nested kapalı", func(e *env, _ string) {
+			rf := e.ReadFile
+			e.ReadFile = func(p string) ([]byte, error) {
+				if strings.HasSuffix(p, "/nested") {
+					return []byte("N\n"), nil
+				}
+				return rf(p)
+			}
+		}, []string{"⚠ KVM nested kapalı (N)", "nested=Y gerekir"}, 0},
+		{"nested amd", func(e *env, _ string) {
+			rf := e.ReadFile
+			e.ReadFile = func(p string) ([]byte, error) {
+				switch {
+				case strings.Contains(p, "kvm_intel"):
+					return nil, os.ErrNotExist
+				case strings.Contains(p, "kvm_amd"):
+					return []byte("0\n"), nil
+				}
+				return rf(p)
+			}
+		}, []string{"⚠ KVM nested kapalı (0)"}, 0},
+		{"tun yok", func(e *env, _ string) {
+			st := e.Stat
+			e.Stat = func(p string) (os.FileInfo, error) {
+				if p == "/dev/net/tun" {
+					return nil, os.ErrNotExist
+				}
+				return st(p)
+			}
+		}, []string{"⚠ /dev/net/tun yok", "modprobe tun"}, 0},
+		{"disk 10 GiB", func(e *env, _ string) { e.FreeBytes = func(string) (uint64, error) { return 10 << 30, nil } },
+			[]string{"⚠ İmaj dizininde", "<20 GiB"}, 0},
+		{"disk 2 GiB", func(e *env, _ string) { e.FreeBytes = func(string) (uint64, error) { return 2 << 30, nil } },
+			[]string{"⚠ İmaj dizininde", "<5 GiB"}, 0},
 		{"kablosuz", func(e *env, _ string) {
 			st := e.Stat
 			e.Stat = func(p string) (os.FileInfo, error) {

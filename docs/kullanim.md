@@ -127,7 +127,17 @@ sudo docker run --rm -it --privileged netlab/alpine-pc:latest bash
 sudo docker run --rm -it --privileged netlab/frr-router:latest bash   # içinde: vtysh
 ```
 
-## 10. Komutlar
+## 10. VM cihazlar
+
+Paletteki marka şablonları (Juniper vJunos/vSRX/Junos Space, Cisco ISE/IOSv/IOSvL2/C8000V, MikroTik CHR, FortiGate,
+**Linux VM**) gerçek VM imajlarını çalıştırır. Kullanım: üst çubuktaki **İmajlar** sayfasından kendi imajınızı yükleyin
+ve şablona atayın; palette şablon etkinleşir. Sonra kablo çekip lab'ı başlatın. VM önce **Açılıyor…**
+(booting), konsolda giriş istemi görününce **Çalışıyor** olur. İlk açılış dakikalar sürebilir. Inspector'dan CPU, RAM,
+konsol türü seçilir; yönetim IP'si ve **Web arayüzünü aç** düğmesi orada görünür.
+
+Ayrıntılar: [VM imajları ve VM cihazlar](vm-imajlari.md).
+
+## 11. Komutlar
 
 | Komut | Ne yapar |
 |---|---|

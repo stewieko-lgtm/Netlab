@@ -1,0 +1,203 @@
+// Package router tür bazında birden çok runtime'a yönlendiren birleşik bir
+// runtime sağlar (ör. pc/router -> docker, vm -> qemu).
+package router
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"sort"
+	"strings"
+
+	"github.com/stewieko-lgtm/netlab/internal/model"
+	rt "github.com/stewieko-lgtm/netlab/internal/runtime"
+)
+
+// Router rt.Runtime'ı uygular ve çağrıları ilgili runtime'a iletir.
+type Router struct {
+	byKind map[model.NodeKind]rt.Runtime
+	byName map[string]rt.Runtime
+	names  []string // sıralı tekil adlar
+}
+
+var (
+	_ rt.Runtime         = (*Router)(nil)
+	_ rt.InterfaceBinder = (*Router)(nil)
+	_ rt.ReadyWaiter     = (*Router)(nil)
+	_ rt.VNCDialer       = (*Router)(nil)
+)
+
+// New byKind eşlemesinden bir Router kurar. En az bir runtime gerekir; aynı
+// Name() iki farklı nesne için kullanılamaz.
+func New(byKind map[model.NodeKind]rt.Runtime) (*Router, error) {
+	if len(byKind) == 0 {
+		return nil, errors.New("router: en az bir runtime gerekli")
+	}
+	r := &Router{byKind: map[model.NodeKind]rt.Runtime{}, byName: map[string]rt.Runtime{}}
+	for k, x := range byKind {
+		if x == nil {
+			return nil, fmt.Errorf("router: %q türü için runtime nil", k)
+		}
+		if prev, ok := r.byName[x.Name()]; ok && prev != x {
+			return nil, fmt.Errorf("router: %q adı iki farklı runtime nesnesiyle kullanılamaz", x.Name())
+		}
+		r.byName[x.Name()] = x
+		r.byKind[k] = x
+	}
+	for n := range r.byName {
+		r.names = append(r.names, n)
+	}
+	sort.Strings(r.names)
+	return r, nil
+}
+
+// Name tekil runtime adlarını sıralı olarak '+' ile birleştirir.
+func (r *Router) Name() string { return strings.Join(r.names, "+") }
+
+func (r *Router) Create(ctx context.Context, spec rt.NodeSpec) (rt.Handle, error) {
+	x, ok := r.byKind[spec.Kind]
+	if !ok {
+		return rt.Handle{}, fmt.Errorf("%w: %s", rt.ErrUnsupportedKind, spec.Kind)
+	}
+	h, err := x.Create(ctx, spec)
+	if err != nil {
+		return h, err
+	}
+	h.Runtime = x.Name()
+	return h, nil
+}
+
+// pick h.Runtime ile runtime seçer. Boşsa (eski kayıt) tek bir pc/router
+// runtime'ı varsa ona yönlendirir, yoksa hata döner.
+func (r *Router) pick(h rt.Handle) (rt.Runtime, error) {
+	if h.Runtime != "" {
+		if x, ok := r.byName[h.Runtime]; ok {
+			return x, nil
+		}
+		return nil, fmt.Errorf("router: bilinmeyen runtime %q", h.Runtime)
+	}
+	var found rt.Runtime
+	for _, k := range []model.NodeKind{model.KindPC, model.KindRouter} {
+		if x, ok := r.byKind[k]; ok {
+			if found != nil && found != x {
+				return nil, errors.New("router: handle runtime adı boş ve pc/router için tek bir runtime yok")
+			}
+			found = x
+		}
+	}
+	if found == nil {
+		return nil, errors.New("router: handle runtime adı boş ve yönlendirilecek pc/router runtime'ı yok")
+	}
+	return found, nil
+}
+
+func (r *Router) Start(ctx context.Context, h rt.Handle) error {
+	x, err := r.pick(h)
+	if err != nil {
+		return err
+	}
+	return x.Start(ctx, h)
+}
+
+func (r *Router) Stop(ctx context.Context, h rt.Handle) error {
+	x, err := r.pick(h)
+	if err != nil {
+		return err
+	}
+	return x.Stop(ctx, h)
+}
+
+func (r *Router) Remove(ctx context.Context, h rt.Handle) error {
+	x, err := r.pick(h)
+	if err != nil {
+		return err
+	}
+	return x.Remove(ctx, h)
+}
+
+func (r *Router) NetnsPath(ctx context.Context, h rt.Handle) (string, error) {
+	x, err := r.pick(h)
+	if err != nil {
+		return "", err
+	}
+	return x.NetnsPath(ctx, h)
+}
+
+func (r *Router) Exec(ctx context.Context, h rt.Handle, cmd []string) ([]byte, []byte, int, error) {
+	x, err := r.pick(h)
+	if err != nil {
+		return nil, nil, -1, err
+	}
+	return x.Exec(ctx, h, cmd)
+}
+
+func (r *Router) AttachPTY(ctx context.Context, h rt.Handle, cmd []string) (rt.PTY, error) {
+	x, err := r.pick(h)
+	if err != nil {
+		return nil, err
+	}
+	return x.AttachPTY(ctx, h, cmd)
+}
+
+func (r *Router) List(ctx context.Context, labID string) ([]rt.Handle, error) {
+	return r.collect(func(x rt.Runtime) ([]rt.Handle, error) { return x.List(ctx, labID) })
+}
+
+func (r *Router) ListAll(ctx context.Context) ([]rt.Handle, error) {
+	return r.collect(func(x rt.Runtime) ([]rt.Handle, error) { return x.ListAll(ctx) })
+}
+
+func (r *Router) collect(f func(rt.Runtime) ([]rt.Handle, error)) ([]rt.Handle, error) {
+	var out []rt.Handle
+	for _, n := range r.names {
+		x := r.byName[n]
+		hs, err := f(x)
+		if err != nil {
+			return nil, fmt.Errorf("router: %s: %w", n, err)
+		}
+		for _, h := range hs {
+			if h.Runtime == "" {
+				h.Runtime = n
+			}
+			out = append(out, h)
+		}
+	}
+	return out, nil
+}
+
+// BindInterface altta yatan runtime destekliyorsa iletir, yoksa no-op'tur.
+func (r *Router) BindInterface(ctx context.Context, h rt.Handle, ifName string) error {
+	x, err := r.pick(h)
+	if err != nil {
+		return err
+	}
+	if b, ok := x.(rt.InterfaceBinder); ok {
+		return b.BindInterface(ctx, h, ifName)
+	}
+	return nil
+}
+
+// WaitReady altta yatan runtime destekliyorsa iletir, yoksa no-op'tur.
+func (r *Router) WaitReady(ctx context.Context, h rt.Handle) error {
+	x, err := r.pick(h)
+	if err != nil {
+		return err
+	}
+	if w, ok := x.(rt.ReadyWaiter); ok {
+		return w.WaitReady(ctx, h)
+	}
+	return nil
+}
+
+// DialVNC altta yatan runtime destekliyorsa iletir, yoksa ErrUnsupported döner.
+func (r *Router) DialVNC(ctx context.Context, h rt.Handle) (net.Conn, error) {
+	x, err := r.pick(h)
+	if err != nil {
+		return nil, err
+	}
+	if d, ok := x.(rt.VNCDialer); ok {
+		return d.DialVNC(ctx, h)
+	}
+	return nil, rt.ErrUnsupported
+}

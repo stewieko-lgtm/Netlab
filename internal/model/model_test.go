@@ -104,6 +104,90 @@ func TestValidateErrors(t *testing.T) {
 	}
 }
 
+func vmNode(id, tmpl string, ifs ...string) Node {
+	n := Node{ID: id, Name: id, Kind: KindVM, Template: tmpl, Interfaces: []Interface{}}
+	for _, i := range ifs {
+		n.Interfaces = append(n.Interfaces, Interface{Name: i})
+	}
+	return n
+}
+
+func TestValidateVM(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*Topology)
+		want   string // boş = geçerli olmalı
+	}{
+		{"geçerli vm", func(x *Topology) { x.Nodes = append(x.Nodes, vmNode("vm1", "vjunos-switch", "ge-0-0-0", "mgmt0")) }, ""},
+		{"arayüzsüz vm", func(x *Topology) { x.Nodes = append(x.Nodes, vmNode("vm1", "vjunos-switch")) }, ""},
+		{"imajlı vm", func(x *Topology) {
+			v := vmNode("vm1", "vjunos-switch", "ge-0-0-0")
+			v.Image = "img-123"
+			x.Nodes = append(x.Nodes, v)
+		}, ""},
+		{"şablon eksik", func(x *Topology) { x.Nodes = append(x.Nodes, vmNode("vm1", "", "ge-0-0-0")) }, "şablon boş"},
+		{"kötü şablon", func(x *Topology) { x.Nodes = append(x.Nodes, vmNode("vm1", "Bad_Tmpl", "ge-0-0-0")) }, "şablon kimliği"},
+		{"çok uzun şablon", func(x *Topology) {
+			x.Nodes = append(x.Nodes, vmNode("vm1", strings.Repeat("a", 33), "ge-0-0-0"))
+		}, "şablon kimliği"},
+		{"vm ipv4 reddi", func(x *Topology) {
+			v := vmNode("vm1", "vjunos-switch", "ge-0-0-0")
+			v.Interfaces[0].IPv4 = "10.0.0.5/24"
+			x.Nodes = append(x.Nodes, v)
+		}, "IPv4 tanımlanamaz"},
+		{"vm kötü arayüz adı", func(x *Topology) { x.Nodes = append(x.Nodes, vmNode("vm1", "vjunos-switch", "Ge_0")) }, "arayüz adı"},
+		{"vm-switch linki", func(x *Topology) {
+			x.Nodes = append(x.Nodes, vmNode("vm1", "vjunos-switch", "ge-0-0-0"))
+			x.Links = append(x.Links, link("l5", "vm1", "ge-0-0-0", "sw1", "p4"))
+		}, ""},
+		{"vm-pc linki", func(x *Topology) {
+			x.Nodes = append(x.Nodes, vmNode("vm1", "vjunos-switch", "ge-0-0-0"))
+			x.Links = append(x.Links, link("l5", "vm1", "ge-0-0-0", "pc1", "eth1"))
+		}, ""},
+		{"vm-vm linki", func(x *Topology) {
+			x.Nodes = append(x.Nodes, vmNode("vm1", "vjunos-switch", "ge-0-0-0"), vmNode("vm2", "vjunos-switch", "ge-0-0-0"))
+			x.Links = append(x.Links, link("l5", "vm1", "ge-0-0-0", "vm2", "ge-0-0-0"))
+		}, ""},
+		{"vm-router linki", func(x *Topology) {
+			x.Nodes = append(x.Nodes, vmNode("vm1", "vjunos-switch", "ge-0-0-0"))
+			x.Links = append(x.Links, link("l5", "vm1", "ge-0-0-0", "r1", "eth2"))
+		}, ""},
+		{"vm-internet linki", func(x *Topology) {
+			x.Nodes = append(x.Nodes, vmNode("vm1", "vjunos-switch", "ge-0-0-0"))
+			x.Nodes[4].Interfaces = append(x.Nodes[4].Interfaces, Interface{Name: "nat1"})
+			x.Links = append(x.Links, link("l5", "vm1", "ge-0-0-0", "inet", "nat1"))
+		}, "en fazla 1 linke"},
+		{"vm arayüzü iki linkte", func(x *Topology) {
+			x.Nodes = append(x.Nodes, vmNode("vm1", "vjunos-switch", "ge-0-0-0"))
+			x.Links = append(x.Links,
+				link("l5", "vm1", "ge-0-0-0", "sw1", "p4"),
+				link("l6", "vm1", "ge-0-0-0", "sw1", "p5"))
+		}, "zaten"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			x := valid()
+			c.mutate(x)
+			err := x.Validate()
+			if c.want == "" {
+				if err != nil {
+					t.Fatalf("geçerli bekleniyordu: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("hata %q içermeli, alınan: %v", c.want, err)
+			}
+		})
+	}
+}
+
+func TestDefaultInterfacesVM(t *testing.T) {
+	if ifs := DefaultInterfaces(KindVM); ifs != nil {
+		t.Fatalf("vm için nil bekleniyordu: %v", ifs)
+	}
+}
+
 func TestValidateAccumulates(t *testing.T) {
 	x := valid()
 	x.ID = "BAD"

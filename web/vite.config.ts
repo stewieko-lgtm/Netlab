@@ -9,7 +9,10 @@ export default defineConfig({
     outDir: fileURLToPath(new URL('../internal/api/webdist', import.meta.url)),
     emptyOutDir: true,
     sourcemap: false,
+    // noVNC (core/util/browser.js) top-level await içerir; es2022 gerekir.
+    target: 'es2022',
   },
+  optimizeDeps: { rolldownOptions: { transform: { target: 'es2022' } } },
   server: {
     proxy: {
       '/api': 'http://127.0.0.1:8080',

@@ -14,6 +14,7 @@ const (
 	StatusPending   Status = "pending" // yalnızca düğüm: henüz başlamadı
 	StatusDeploying Status = "deploying"
 	StatusRunning   Status = "running"
+	StatusBooting   Status = "booting" // yalnızca vm düğümü: başlatıldı, henüz hazır değil
 	StatusError     Status = "error"
 	StatusStopped   Status = "stopped"
 )
@@ -31,6 +32,15 @@ type LabState struct {
 	Links     map[string]LinkState `json:"links"`
 	Warnings  []string             `json:"warnings"`
 	StartedAt time.Time            `json:"startedAt,omitempty"`
+	// Mgmt vm düğümleri için kurulan yönetim ağıdır (yoksa nil).
+	Mgmt *MgmtState `json:"mgmt,omitempty"`
+}
+
+// MgmtState lab'ın VM yönetim ağıdır.
+type MgmtState struct {
+	Subnet  string            `json:"subnet"`  // ör. 10.250.3.0/24
+	Gateway string            `json:"gateway"` // host tarafı (.1)
+	Hosts   map[string]string `json:"hosts"`   // düğüm kimliği -> IP
 }
 
 // NodeState bir düğümün durumudur.
@@ -41,6 +51,7 @@ type NodeState struct {
 	NetnsPath string         `json:"netnsPath,omitempty"` // yalnızca pc/router
 	Bridge    string         `json:"bridge,omitempty"`    // yalnızca switch/internet
 	Error     string         `json:"error,omitempty"`
+	Warning   string         `json:"warning,omitempty"` // ör. vm hazır olma zaman aşımı
 }
 
 // LinkEndpoint bir link ucunun gerçek konumudur.
@@ -97,5 +108,13 @@ func (s LabState) clone() LabState {
 		c.Links[k] = v
 	}
 	c.Warnings = append([]string{}, s.Warnings...)
+	if s.Mgmt != nil {
+		mg := *s.Mgmt
+		mg.Hosts = make(map[string]string, len(s.Mgmt.Hosts))
+		for k, v := range s.Mgmt.Hosts {
+			mg.Hosts[k] = v
+		}
+		c.Mgmt = &mg
+	}
 	return c
 }

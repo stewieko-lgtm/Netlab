@@ -11,6 +11,7 @@ import { fromFlow, toFlow, type TopologyMeta } from '../model/convert'
 import type { CableEdge, DeviceData, DeviceNode } from '../model/flow'
 import { nextLinkId, nextNodeId } from '../model/ids'
 import { checkLink } from '../model/rules'
+import { findVmType, ifaceLabel, ifaceList, vmNamePrefix } from '../model/vm'
 
 export interface RuntimeInfo {
   status: Status
@@ -18,12 +19,13 @@ export interface RuntimeInfo {
   nodes: Record<string, Status>
   warnings: string[]
   traceError: string
+  mgmt?: { subnet: string; gateway: string; hosts: Record<string, string> }
 }
 
 const emptyRuntime = (): RuntimeInfo => ({ status: 'stopped', error: '', nodes: {}, warnings: [], traceError: '' })
 
 /** Çalışırken (ya da kurulurken) topoloji düzenlemesi kilitlidir. */
-export const isLocked = (s: Status): boolean => s === 'running' || s === 'deploying'
+export const isLocked = (s: Status): boolean => s === 'running' || s === 'deploying' || s === 'booting'
 
 // Sunucudan tür listesi gelmezse kullanılan yedek (internal/model.DefaultInterfaces ile aynı).
 export function fallbackInterfaces(kind: Kind): ApiInterface[] {
@@ -38,7 +40,16 @@ export function fallbackInterfaces(kind: Kind): ApiInterface[] {
       return mk('p', 1, 16)
     case 'internet':
       return [{ name: 'nat0' }]
+    case 'vm':
+      return []
   }
+}
+
+/** Düğümün arayüzünün görünen etiketi (vm için ge-0-0-0 -> ge-0/0/0). */
+export function nodeIfaceLabel(s: Pick<EditorState, 'nodes' | 'deviceTypes'>, nodeId: string, iface: string): string {
+  const n = s.nodes.find((x) => x.id === nodeId)
+  if (!n || n.data.kind !== 'vm') return iface
+  return ifaceLabel(findVmType(s.deviceTypes, n.data.template)?.interfaceLabels, iface)
 }
 
 interface EditorState {
@@ -62,7 +73,7 @@ interface EditorState {
 
   onNodesChange: (changes: NodeChange<DeviceNode>[]) => void
   onEdgesChange: (changes: EdgeChange<CableEdge>[]) => void
-  addNode: (kind: Kind, position: XYPosition) => string | null
+  addNode: (kind: Kind, position: XYPosition, template?: string) => string | null
   addLink: (a: { nodeId: string; iface: string }, b: { nodeId: string; iface: string }) => string | null
   updateNodeData: (id: string, patch: Partial<DeviceData>) => void
   setInterfaceIP: (id: string, iface: string, ipv4: string) => void
@@ -139,18 +150,34 @@ export const useEditor = create<EditorState>((set, get) => ({
     set((s) => ({ edges: applyEdgeChanges(allowed, s.edges), dirty: s.dirty || structural }))
   },
 
-  addNode: (kind, position) => {
+  addNode: (kind, position, template) => {
     const s = get()
     if (isLocked(s.runtime.status)) return null
     const taken = [...s.nodes.map((n) => n.id), ...s.nodes.map((n) => n.data.name)]
-    const id = nextNodeId(kind, taken)
-    const dt = s.deviceTypes.find((d) => d.kind === kind)
-    const interfaces = (dt?.defaultInterfaces ?? fallbackInterfaces(kind)).map((i) => ({ ...i }))
+    let id: string
+    let interfaces: ApiInterface[]
+    const config: Record<string, string> = {}
+    let tpl: string | undefined
+    if (kind === 'vm') {
+      const vt = findVmType(s.deviceTypes, template)
+      // İmajsız (pasif) ya da katalogda olmayan şablon eklenemez.
+      if (!vt || !vt.available) return null
+      tpl = vt.template
+      id = nextNodeId(kind, taken, vmNamePrefix(vt.template ?? '', vt.label))
+      interfaces = ifaceList(vt)
+      if (vt.defaults?.cpus) config.cpus = String(vt.defaults.cpus)
+      if (vt.defaults?.ramMb) config.ramMb = String(vt.defaults.ramMb)
+      if (vt.defaults?.console) config.console = vt.defaults.console
+    } else {
+      id = nextNodeId(kind, taken)
+      const dt = s.deviceTypes.find((d) => d.kind === kind)
+      interfaces = dt ? ifaceList(dt) : fallbackInterfaces(kind)
+    }
     const node: DeviceNode = {
       id,
       type: 'device',
       position: { x: Math.round(position.x), y: Math.round(position.y) },
-      data: { name: id, kind, interfaces, config: {} },
+      data: { name: id, kind, ...(tpl ? { template: tpl } : {}), interfaces, config },
       selected: true,
     }
     set((st) => ({
@@ -240,7 +267,7 @@ export const useEditor = create<EditorState>((set, get) => ({
       const warnings = st.warnings ?? []
       const same = warnings.join('\n') === s.runtime.warnings.join('\n')
       return {
-        runtime: { status: st.status, error: st.error ?? '', nodes, warnings, traceError: st.trace?.error ?? '' },
+        runtime: { status: st.status, error: st.error ?? '', nodes, warnings, traceError: st.trace?.error ?? '', mgmt: st.mgmt },
         warningsDismissed: same ? s.warningsDismissed : false,
       }
     }),

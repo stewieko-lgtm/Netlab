@@ -8,9 +8,11 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/stewieko-lgtm/netlab/internal/config"
@@ -45,6 +47,8 @@ type env struct {
 	FWWarning   func() string
 	DialTimeout func(network, addr string, d time.Duration) (net.Conn, error)
 	Listen      func(addr string) error // addr'in dinlenebilir (boş) olup olmadığını söyler
+	OpenRW      func(path string) error // aygıtın okunup yazılabildiğini denetler
+	FreeBytes   func(path string) (uint64, error)
 }
 
 func realEnv() env {
@@ -63,6 +67,20 @@ func realEnv() env {
 		Uplink:      netplumb.UplinkInterface,
 		FWWarning:   netplumb.FirewallWarning,
 		DialTimeout: net.DialTimeout,
+		OpenRW: func(path string) error {
+			f, err := os.OpenFile(path, os.O_RDWR, 0)
+			if err == nil {
+				f.Close()
+			}
+			return err
+		},
+		FreeBytes: func(path string) (uint64, error) {
+			var st syscall.Statfs_t
+			if err := syscall.Statfs(path, &st); err != nil {
+				return 0, err
+			}
+			return st.Bavail * uint64(st.Bsize), nil
+		},
 		Listen: func(addr string) error {
 			ln, err := net.Listen("tcp", addr)
 			if err == nil {
@@ -240,11 +258,77 @@ func doctorChecks(e env, path string) []check {
 		add(levelOK, "İnternete çıkış var (1.1.1.1:443)", "")
 	}
 
-	// /dev/kvm
-	if _, err := e.Stat("/dev/kvm"); err == nil {
-		add(levelOK, "/dev/kvm var (ileride VM imajları hızlı çalışır) — bilgi", "")
+	// QEMU / VM desteği (hepsi uyarı: yalnızca VM cihazlarını etkiler)
+	for _, bin := range []string{"qemu-system-x86_64", "qemu-img"} {
+		if p, ok := have(bin); ok {
+			add(levelOK, bin+" var ("+p+")", "")
+		} else {
+			add(levelWarn, bin+" bulunamadı: VM cihazları çalışmaz", "`sudo apt install qemu-system-x86 qemu-utils`")
+		}
+	}
+	kvmMsg := "KVM yok — sanal sunucuda iç içe sanallaştırma (nested virtualization) açılmalı; VM'ler çok yavaş çalışır, Juniper vJunos/vSRX çalışmaz"
+	kvmFix := "VMware'de VT-x/EPT'yi açın (docs/vmware-hazirlik.md); bulutta nested virtualization destekleyen örnek türü seçin"
+	if _, err := e.Stat("/dev/kvm"); err != nil {
+		add(levelWarn, "/dev/kvm yok: "+kvmMsg, kvmFix)
+	} else if err := e.OpenRW("/dev/kvm"); err != nil {
+		add(levelWarn, "/dev/kvm okunamıyor/yazılamıyor ("+err.Error()+"): "+kvmMsg, "root olarak çalıştırın ya da kullanıcıyı kvm grubuna ekleyin: `sudo usermod -aG kvm $USER`")
 	} else {
-		add(levelOK, "/dev/kvm yok: Aşama 1 için gerekmez; ileride VM imajları için VMware'de VT-x/EPT'yi açın (docs/vmware-hazirlik.md) — bilgi", "")
+		add(levelOK, "/dev/kvm var ve erişilebilir (VM'ler donanım hızlandırmalı çalışır)", "")
+		nested, found := "", false
+		for _, f := range []string{"/sys/module/kvm_intel/parameters/nested", "/sys/module/kvm_amd/parameters/nested"} {
+			if b, err := e.ReadFile(f); err == nil {
+				nested, found = strings.TrimSpace(string(b)), true
+				break
+			}
+		}
+		switch {
+		case !found:
+		case nested == "Y" || nested == "1":
+			add(levelOK, "KVM nested etkin ("+nested+") — bilgi", "")
+		default:
+			add(levelWarn, "KVM nested kapalı ("+nested+"): vJunos iç içe VM çalıştırır; nested=Y gerekir", "`echo 'options kvm_intel nested=1' | sudo tee /etc/modprobe.d/kvm-nested.conf` (AMD için kvm_amd) ve modülü yeniden yükleyin/yeniden başlatın")
+		}
+	}
+
+	// /dev/net/tun
+	if _, err := e.Stat("/dev/net/tun"); err != nil {
+		add(levelWarn, "/dev/net/tun yok: VM'lerin ağ arayüzleri (tap) oluşturulamaz", "`sudo modprobe tun`; konteynerde çalışıyorsanız /dev/net/tun aygıtını ekleyin")
+	} else {
+		add(levelOK, "/dev/net/tun var", "")
+	}
+
+	// imaj dizini boş alanı
+	dir := cfg.ImagesDir()
+	for dir != "/" && dir != "." {
+		if _, err := e.Stat(dir); err == nil {
+			break
+		}
+		dir = filepath.Dir(dir)
+	}
+	if free, err := e.FreeBytes(dir); err != nil {
+		add(levelWarn, "İmaj dizini boş alanı okunamadı ("+dir+"): "+err.Error(), "")
+	} else {
+		gib := float64(free) / (1 << 30)
+		switch {
+		case free < 5<<30:
+			add(levelWarn, fmt.Sprintf("İmaj dizininde (%s) çok az boş alan var: %.1f GiB (<5 GiB)", dir, gib), "VM imajları ve diskleri için yer açın ya da dataDir'i daha büyük bir diske taşıyın")
+		case free < 20<<30:
+			add(levelWarn, fmt.Sprintf("İmaj dizininde (%s) boş alan az: %.1f GiB (<20 GiB)", dir, gib), "VM imajları büyüktür (vJunos ~5 GiB+); gerekirse yer açın")
+		default:
+			add(levelOK, fmt.Sprintf("İmaj dizininde (%s) %.1f GiB boş alan var", dir, gib), "")
+		}
+	}
+
+	// bellek (bilgi)
+	if b, err := e.ReadFile("/proc/meminfo"); err == nil {
+		for _, ln := range strings.Split(string(b), "\n") {
+			if f := strings.Fields(ln); len(f) >= 2 && f[0] == "MemTotal:" {
+				if kb, err := strconv.ParseUint(f[1], 10, 64); err == nil {
+					add(levelOK, fmt.Sprintf("Toplam bellek: %.1f GiB — bilgi", float64(kb)/(1<<20)), "")
+				}
+				break
+			}
+		}
 	}
 
 	// dinleme portu
