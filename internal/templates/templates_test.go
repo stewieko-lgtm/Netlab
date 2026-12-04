@@ -38,6 +38,12 @@ func TestCatalogInvariants(t *testing.T) {
 		if !ok {
 			t.Errorf("%s: Console Consoles içinde değil", tp.ID)
 		}
+		if tp.Firmware != "" && tp.Firmware != "uefi" {
+			t.Errorf("%s: Firmware %q geçersiz", tp.ID, tp.Firmware)
+		}
+		if tp.ReservedNICs < 0 {
+			t.Errorf("%s: ReservedNICs < 0", tp.ID)
+		}
 		if tp.InstallFromISO {
 			hasISO := false
 			for _, a := range tp.Accept {
@@ -100,6 +106,21 @@ func TestSuggest(t *testing.T) {
 		{"chr-7.16.img", "mikrotik-chr"},
 		{"fortios.qcow2", "fortigate"},
 		{"alpine-virt-3.20.3-x86_64.iso", "generic-linux"},
+		{"asav9-20-2.qcow2", "cisco-asav"},
+		{"Cisco_Secure_Firewall_Threat_Defense_Virtual-7.4.1-172.qcow2", "cisco-ftdv"},
+		{"Cisco_Secure_Firewall_Management_Center_Virtual-7.4.1-172.qcow2", "cisco-fmcv"},
+		{"Cisco_Firepower_Threat_Defense_Virtual-6.2.0-363.qcow2", "cisco-ftdv"},
+		{"nexus9300v64.10.3.1.F.qcow2", "cisco-n9kv"},
+		{"xrv9k-fullk9-x-7.10.1.qcow2", "cisco-xrv9k"},
+		{"C9800-CL-universalk9.17.12.01.qcow2", "cisco-c9800cl"},
+		{"PA-VM-KVM-11.1.0.qcow2", "paloalto-vm"},
+		{"Check_Point_R81.20_T631.iso", "checkpoint-gaia"},
+		{"vEOS-lab-4.32.1F.vmdk", "arista-veos"},
+		{"arubaoscx-disk-image-genericx86-p4-20240129.vmdk", "aruba-cx"},
+		{"ce12800.qcow2", "huawei-ce12800"},
+		{"ne40e.qcow2", "huawei-ne40e"},
+		{"SERVER_EVAL_x64FRE_en-us.iso", "windows"},
+		{"Win10_22H2_English_x64.iso", "windows"},
 		{"random.qcow2", ""},
 	}
 	for _, c := range cases {
@@ -112,6 +133,9 @@ func TestSuggest(t *testing.T) {
 		}
 		if len(got) == 0 || got[0] != c.want {
 			t.Errorf("%s: %v, ilk beklenen %s", c.file, got, c.want)
+		}
+		if c.want != "generic-linux" && c.want != "cisco-iosvl2" && len(got) != 1 {
+			t.Errorf("%s: tek eşleşme bekleniyordu: %v", c.file, got)
 		}
 		if c.want == "cisco-iosvl2" && !reflect.DeepEqual(got, []string{"cisco-iosvl2"}) {
 			t.Errorf("%s: iosv'ye eşleşmemeli: %v", c.file, got)

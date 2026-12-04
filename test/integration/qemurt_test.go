@@ -187,6 +187,51 @@ func TestQemurtBoot(t *testing.T) {
 	qemurtCleanup(t, r, lab, h)
 }
 
+// TestQemurtUEFI Alpine virt ISO'sunu OVMF (UEFI) ile TCG'de açar; seri konsolda login: bekler.
+func TestQemurtUEFI(t *testing.T) {
+	r := qemurtNew(t)
+	iso := filepath.Join(alpineDir, "alpine-virt.iso")
+	if _, err := os.Stat(iso); err != nil {
+		t.Skipf("alpine-virt.iso yok: %v", err)
+	}
+	if _, err := os.Stat("/usr/share/OVMF/OVMF_CODE_4M.fd"); err != nil {
+		if _, err := os.Stat("/usr/share/OVMF/OVMF_CODE.fd"); err != nil {
+			t.Skip("OVMF kurulu değil (apt install ovmf)")
+		}
+	}
+	ctx := context.Background()
+	const lab = "qrtuefi1"
+	spec := rt.NodeSpec{LabID: lab, NodeID: "vm1", Kind: model.KindVM, VM: &rt.VMSpec{
+		ImagePath: iso, ImageFormat: "iso", ISO: true, CPUs: 1, RAMMB: 512, DiskGB: 1,
+		Machine: "q35", DiskBus: "sata", NICModel: "e1000", Firmware: "uefi",
+		ReadyRegex: `login:\s*$`}}
+	h, err := r.Create(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed := false
+	t.Cleanup(func() {
+		if !removed {
+			_ = r.Remove(ctx, h)
+		}
+	})
+	if err := r.Start(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	wctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	if err := r.WaitReady(wctx, h); err != nil {
+		if p, _ := r.AttachPTY(ctx, h, nil); p != nil {
+			c := newConsole(p)
+			time.Sleep(500 * time.Millisecond)
+			t.Logf("konsol:\n%s", c.buf.String())
+		}
+		t.Fatalf("UEFI ile login: görülmedi: %v", err)
+	}
+	removed = true
+	qemurtCleanup(t, r, lab, h)
+}
+
 func TestQemurtPing(t *testing.T) {
 	r := qemurtNew(t)
 	img := qemurtImage(t)

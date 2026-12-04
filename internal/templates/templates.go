@@ -18,6 +18,8 @@ type Template struct {
 	Machine, CPU, DiskBus, NICModel   string
 	NICs                              int
 	MgmtNIC                           bool
+	ReservedNICs                      int    // mgmt'ten sonra, veri NIC'lerinden önce gelen kullanılmayan (bağlantısız) NIC sayısı
+	Firmware                          string // "" (BIOS) ya da "uefi" (OVMF)
 	IfNames                           []string
 	IfLabels                          []string
 	MgmtLabel                         string
@@ -128,6 +130,16 @@ func seqIfaces(namePrefix, labelPrefix string, start, n int) (names, labels []st
 	for i := start; i < start+n; i++ {
 		names = append(names, fmt.Sprintf("%s%d", namePrefix, i))
 		labels = append(labels, fmt.Sprintf("%s%d", labelPrefix, i))
+	}
+	return
+}
+
+// numIfaces nameFmt/labelFmt (her biri tek %d içerir) ile start..start+n-1 üretir
+// (ör. "eth1-%d", "Ethernet1/%d").
+func numIfaces(nameFmt, labelFmt string, start, n int) (names, labels []string) {
+	for i := start; i < start+n; i++ {
+		names = append(names, fmt.Sprintf(nameFmt, i))
+		labels = append(labels, fmt.Sprintf(labelFmt, i))
 	}
 	return
 }

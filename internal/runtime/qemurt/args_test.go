@@ -1,6 +1,8 @@
 package qemurt
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -64,6 +66,64 @@ func TestBuildArgsSATAAndCPU(t *testing.T) {
 	want := "-device ahci,id=ahci -drive id=d0,if=none,file=/v/lab/r1/overlay.qcow2,format=qcow2,cache=writeback -device ide-hd,drive=d0,bus=ahci.0"
 	if !strings.Contains(got, want) {
 		t.Errorf("sata bulunamadı: %s", got)
+	}
+}
+
+func TestBuildArgsSCSI(t *testing.T) {
+	spec := &rt.VMSpec{CPUs: 4, RAMMB: 8192, DiskBus: "scsi", NICModel: "virtio-net-pci"}
+	got := strings.Join(BuildArgs(spec, testPaths(), "kvm"), " ")
+	want := "-vga none -device virtio-scsi-pci,id=scsi0 " +
+		"-drive file=/v/lab/r1/overlay.qcow2,if=none,id=d0,format=qcow2,cache=writeback " +
+		"-device scsi-hd,drive=d0,bus=scsi0.0"
+	if !strings.Contains(got, want) {
+		t.Errorf("scsi bulunamadı: %s", got)
+	}
+}
+
+func TestBuildArgsUEFI(t *testing.T) {
+	spec := &rt.VMSpec{CPUs: 2, RAMMB: 8192, Machine: "q35", DiskBus: "sata", Firmware: "uefi"}
+	p := testPaths()
+	p.OVMFCode = "/usr/share/OVMF/OVMF_CODE_4M.fd"
+	got := strings.Join(BuildArgs(spec, p, "kvm"), " ")
+	want := "-vga none " +
+		"-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd " +
+		"-drive if=pflash,format=raw,file=/v/lab/r1/OVMF_VARS.fd " +
+		"-device ahci,id=ahci"
+	if !strings.Contains(got, want) {
+		t.Errorf("uefi bulunamadı: %s", got)
+	}
+	spec.Firmware = ""
+	if strings.Contains(strings.Join(BuildArgs(spec, p, "kvm"), " "), "pflash") {
+		t.Error("bios'ta pflash olmamalı")
+	}
+}
+
+func TestBuildArgsReservedNICs(t *testing.T) {
+	spec := &rt.VMSpec{CPUs: 4, RAMMB: 16384, DiskBus: "ide", NICModel: "virtio-net-pci",
+		MgmtNIC: true, MgmtMAC: "52:54:00:00:00:01", ReservedNICs: 2, IfNames: []string{"gi0-0-0-0"}}
+	got := strings.Join(BuildArgs(spec, testPaths(), "kvm"), " ")
+	want := "-netdev tap,id=nm,ifname=tm,script=no,downscript=no -device virtio-net-pci,netdev=nm,mac=52:54:00:00:00:01 " +
+		"-netdev user,id=r0,restrict=on -device virtio-net-pci,netdev=r0 " +
+		"-netdev user,id=r1,restrict=on -device virtio-net-pci,netdev=r1 " +
+		"-netdev tap,id=n0,ifname=t0,script=no,downscript=no -device virtio-net-pci,netdev=n0,mac=52:54:00:ab:cd:00"
+	if !strings.Contains(got, want) {
+		t.Errorf("ayrılmış NIC sırası yanlış: %s", got)
+	}
+}
+
+func TestFindOVMF(t *testing.T) {
+	d := t.TempDir()
+	if _, _, err := findOVMFIn([]string{d}); err == nil || !strings.Contains(err.Error(), "OVMF") {
+		t.Errorf("açık Türkçe hata bekleniyordu: %v", err)
+	}
+	for _, f := range []string{"OVMF_CODE.fd", "OVMF_VARS.fd"} {
+		if err := os.WriteFile(filepath.Join(d, f), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, v, err := findOVMFIn([]string{d})
+	if err != nil || filepath.Base(c) != "OVMF_CODE.fd" || filepath.Base(v) != "OVMF_VARS.fd" {
+		t.Errorf("%q %q %v", c, v, err)
 	}
 }
 

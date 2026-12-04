@@ -1,7 +1,8 @@
 # VM imajları ve VM cihazlar
 
 NetLab konteyner cihazların yanında gerçek sanal makine (VM) imajlarını da çalıştırır: Juniper vJunos, Cisco IOSv /
-C8000v / ISE, MikroTik CHR, FortiGate ve genel Linux. **NetLab hiçbir üretici imajı dağıtmaz.** İmajları kendi
+C8000v / ISE / ASAv / FTDv / FMCv / Nexus 9000v / XRv 9000 / C9800-CL, Palo Alto VM-Series, Check Point Gaia,
+Arista vEOS, Aruba AOS-CX, Huawei CE12800 / NE40E, MikroTik CHR, FortiGate, Windows ve genel Linux. **NetLab hiçbir üretici imajı dağıtmaz.** İmajları kendi
 hesabınızla, lisans koşullarına uygun olarak indirip İmajlar sayfasından yüklersiniz.
 
 ## 1. Desteklenen şablonlar
@@ -19,6 +20,19 @@ hesabınızla, lisans koşullarına uygun olarak indirip İmajlar sayfasından y
 | Cisco | IOSv | qcow2 | 1 / 1 GB / imajdan | seri | - | parolasız (doğrulanmadı) | cisco.com |
 | Cisco | IOSvL2 | qcow2 | 1 / 1 GB / imajdan | seri | - | parolasız (doğrulanmadı) | cisco.com |
 | Cisco | Catalyst 8000V | qcow2, iso | 2 / 4 GB / imajdan | seri | 443 | doğrulanmadı | cisco.com |
+| Cisco | ASAv | qcow2 | 1 / 2 GB / imajdan | seri, VNC | 443 (ASDM) | kullanıcı yok; enable parolası boş | cisco.com |
+| Cisco | Secure Firewall Threat Defense Virtual (FTDv) | qcow2, vmdk | 4 / 8 GB / imajdan | seri, VNC | 443 (FDM) | admin / Admin123 | cisco.com |
+| Cisco | Secure Firewall Management Center Virtual (FMCv) | qcow2, vmdk | 4 / 32 GB / imajdan | seri, VNC | 443 | admin / Admin123 | cisco.com |
+| Cisco | Nexus 9000v | qcow2 | 2 / 8 GB / imajdan | seri | - | admin / parolasız (POAP'ı iptal edin) | cisco.com |
+| Cisco | IOS XRv 9000 | qcow2, iso | 4 / 16 GB / imajdan | seri | - | ilk açılışta root kullanıcı oluşturulur | cisco.com |
+| Cisco | Catalyst 9800-CL (WLC) | qcow2, iso | 4 / 8 GB / imajdan | seri | 443 (doğrulanmadı) | doğrulanmadı | cisco.com |
+| Palo Alto | VM-Series | qcow2 | 2 / 6,5 GB / imajdan (doğrulanmadı) | seri | 443 | admin / admin (ilk girişte değişir) | support.paloaltonetworks.com |
+| Check Point | Gaia (Security Gateway / Management) | iso | 4 / 8 GB / 100 GB | VNC, seri | 443 | kurulumda belirlenir | support.checkpoint.com |
+| Arista | vEOS-lab | vmdk, qcow2 | 1 / 2 GB / imajdan | seri | - | admin / parolasız | arista.com |
+| HPE Aruba | AOS-CX Switch Simulator | ova, vmdk, qcow2 | 2 / 4 GB / imajdan | seri | 443 | admin / parolasız (doğrulanmadı) | HPE/Aruba portalı |
+| Huawei | CloudEngine CE12800 | qcow2 | 2 / 2 GB / imajdan | seri | - | doğrulanmadı | support.huawei.com |
+| Huawei | NetEngine NE40E | qcow2 | 2 / 2 GB / imajdan | seri | - | doğrulanmadı | support.huawei.com |
+| Microsoft | Windows (Server / masaüstü) | iso, qcow2, vmdk | 2 / 4 GB / 60 GB | VNC | - | kurulumda belirlenir | Microsoft Evaluation Center |
 | MikroTik | CHR | img, vmdk, qcow2 | 1 / 256 MB / imajdan | seri | 80 | admin / parolasız | mikrotik.com/download |
 | Fortinet | FortiGate-VM | qcow2 | 1 / 2 GB / imajdan | seri | 443 | admin / parolasız | support.fortinet.com |
 | Genel | Linux / diğer | qcow2, iso, img, raw | 1 / 512 MB / 8 GB | seri, VNC | - | dağıtıma göre (Alpine ISO: root, parolasız) | dağıtımın kendi sitesi |
@@ -29,6 +43,14 @@ Notlar:
   `setup-alpine`) kullanın. Disk 8 GB varsayılandır.
 - Cisco ISE ISO'dan kurulur (45-90 dk, 16 GB RAM, 300 GB seyrek disk). Junos Space kurulum sihirbazı konsoldadır;
   30+ dakika sürer.
+- **Windows:** Windows 11 desteklenmez (UEFI + TPM gerekir); Windows Server 2019/2022 ve Windows 10 kullanın.
+  ISO'dan kurulum 20-40 dk sürer, kurulum grafik (VNC) konsoldadır.
+- **Check Point Gaia** ISO'dan kurulur (grafik konsol); ardından web arayüzünde First Time Wizard çalıştırılır.
+- **XRv 9000:** ilk NIC yönetimdir; sonraki iki NIC kontrol/geliştirici içindir ve bağlantısız bırakılır (arayüz olarak
+  görünmez). Veri arayüzleri `GigabitEthernet0/0/0/0` ile başlar.
+- **Nokia SR Linux** bir konteyner imajıdır (VM değil); ileride Docker cihazı olarak eklenecek.
+- Yeni şablonlardaki çoğu değer GNS3 registry tanımlarından alınmıştır; "doğrulanmadı" işaretli olanlar gerçek imajla
+  denenmemiştir.
 - İmajı olmayan şablon paletinde pasif (soluk) görünür.
 
 ## 2. İmajlar sayfası
@@ -50,7 +72,7 @@ Bir lab'da kullanılan imaj silinemez; önce o lab'ı silin veya düğümden kal
 
 ## 3. Sunucu gereksinimleri
 
-- **qemu-system-x86, qemu-utils** (`install.sh` kurar), `/dev/kvm`, yeterli RAM ve boş disk.
+- **qemu-system-x86, qemu-utils, ovmf** (`install.sh` kurar), `/dev/kvm`, yeterli RAM ve boş disk.
 - **KVM (donanım sanallaştırma) önemlidir.** KVM yoksa NetLab TCG (yazılım emülasyonu) ile çalışır: açılış dakikalar
   yerine çok daha uzun sürer ve Juniper vJunos / vSRX çalışmaz. Alpine gibi küçük Linux imajları TCG'de yaklaşık
   1,5 dk'da açılır.
@@ -72,6 +94,27 @@ Bir lab'da kullanılan imaj silinemez; önce o lab'ı silin veya düğümden kal
 - **Kaynak uyarısı:** Cisco ISE (16 GB RAM, 300 GB disk) ve Junos Space (32 GB RAM) çok ağırdır; küçük bir
   laboratuvar sunucusunda tek başına bile sığmayabilir. Diğer cihazlarla birlikte açmadan önce RAM'inizi hesaplayın.
 - İmajlar `/var/lib/netlab` altında saklanır; VM başına oluşan qcow2 katmanı lab silinince kaldırılır.
+
+### UEFI gerektiren cihazlar
+
+Nexus 9000v gibi bazı cihazlar BIOS yerine UEFI firmware ister. NetLab bunun için **OVMF** kullanır (`ovmf` paketi;
+`install.sh` kurar, elle: `sudo apt install ovmf`). Salt okunur kod dosyası `/usr/share/OVMF/OVMF_CODE_4M.fd`
+(yoksa `OVMF_CODE.fd`), yazılabilir değişken deposu ise her VM için dizinine kopyalanan `OVMF_VARS.fd`'dir; böylece
+UEFI ayarları VM'e özeldir ve lab silinince kaldırılır. OVMF yoksa VM oluşturulurken açık bir hata verilir;
+`sudo netlab doctor` eksikliği uyarır.
+
+### FTDv'yi FMC'ye bağlama
+
+FTDv ve FMCv'yi aynı lab'a koyun ve ikisini de başlatın (FMCv'nin açılışı 30-60 dk, FTDv'nin 15-30 dk sürebilir).
+Her iki düğümün yönetim IP'leri Inspector'da görünür (aynı yönetim ağındadırlar, ek bağlantı gerekmez). FTD konsolunda
+(`admin / Admin123`) ilk kurulum sorularını yanıtlayıp şunu çalıştırın:
+
+```
+configure manager add <FMC-IP> <anahtar>
+```
+
+`<anahtar>` FMC'de cihaz eklerken belirlediğiniz kayıt anahtarıdır (FMC web arayüzü: Devices → Device Management →
+Add → Device). FTD'yi FMC yerine yerel FDM ile yönetmek isterseniz bu adım gerekmez.
 
 ## 4. Yönetim ağı ve web arayüzü
 

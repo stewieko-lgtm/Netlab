@@ -52,7 +52,7 @@ func healthyEnv(t *testing.T) (env, string) {
 				return fakeFI{}, nil
 			}
 			switch p {
-			case "/dev/kvm", "/dev/net/tun":
+			case "/dev/kvm", "/dev/net/tun", "/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd":
 				return fakeFI{}, nil
 			}
 			return nil, os.ErrNotExist // wireless, imaj dizini yok
@@ -87,10 +87,25 @@ func TestDoctorHealthy(t *testing.T) {
 		t.Fatalf("beklenmedik: %d\n%s", code, out)
 	}
 	for _, s := range []string{"root olarak", "Parola tanımlı", "izinleri 0600", "Docker API erişilebilir",
-		"netlab/alpine-pc:latest imajı var", "dnsmasq var", "ip_forward", "Uplink arayüzü ens33", "İnternete çıkış var", "qemu-img var", "/dev/kvm var ve erişilebilir", "KVM nested etkin", "/dev/net/tun var", "boş alan var", "Toplam bellek: 15.6 GiB", "dinliyor", "Her şey yolunda"} {
+		"netlab/alpine-pc:latest imajı var", "dnsmasq var", "ip_forward", "Uplink arayüzü ens33", "İnternete çıkış var", "qemu-img var", "OVMF (UEFI firmware) var", "/dev/kvm var ve erişilebilir", "KVM nested etkin", "/dev/net/tun var", "boş alan var", "Toplam bellek: 15.6 GiB", "dinliyor", "Her şey yolunda"} {
 		if !strings.Contains(out, s) {
 			t.Errorf("çıktıda %q yok:\n%s", s, out)
 		}
+	}
+}
+
+func TestDoctorNoOVMF(t *testing.T) {
+	e, path := healthyEnv(t)
+	st := e.Stat
+	e.Stat = func(p string) (os.FileInfo, error) {
+		if strings.Contains(p, "OVMF") || strings.Contains(p, "ovmf") {
+			return nil, os.ErrNotExist
+		}
+		return st(p)
+	}
+	out, code := doctorOut(t, e, path)
+	if code != 0 || !strings.Contains(out, "⚠ OVMF (UEFI firmware) bulunamadı: UEFI isteyen cihazlar (Nexus 9000v vb.) çalışmaz") || !strings.Contains(out, "apt install ovmf") {
+		t.Fatalf("uyarı yok: %d\n%s", code, out)
 	}
 }
 

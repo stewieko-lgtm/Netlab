@@ -90,7 +90,7 @@ export function InternetIcon({ size = 56 }: IconProps): JSX.Element {
   )
 }
 
-type Shape = 'switch' | 'router' | 'firewall' | 'server' | 'mgmt' | 'generic'
+type Shape = 'switch' | 'router' | 'firewall' | 'server' | 'mgmt' | 'wlc' | 'window' | 'generic'
 
 /** Jenerik şekil + marka rengi (logo içermez). */
 const VM_ICONS: Record<string, { shape: Shape; color: string }> = {
@@ -101,6 +101,15 @@ const VM_ICONS: Record<string, { shape: Shape; color: string }> = {
   'cisco-router': { shape: 'router', color: '#1d8fd1' },
   'cisco-switch': { shape: 'switch', color: '#1d8fd1' },
   'cisco-server': { shape: 'server', color: '#3b6fc4' },
+  'cisco-firewall': { shape: 'firewall', color: '#1d8fd1' },
+  'cisco-wlc': { shape: 'wlc', color: '#1d8fd1' },
+  paloalto: { shape: 'firewall', color: '#f2680f' },
+  checkpoint: { shape: 'firewall', color: '#d9366b' },
+  arista: { shape: 'switch', color: '#2b4a9e' },
+  aruba: { shape: 'switch', color: '#ff8300' },
+  'huawei-switch': { shape: 'switch', color: '#d4202e' },
+  'huawei-router': { shape: 'router', color: '#d4202e' },
+  windows: { shape: 'window', color: '#1b7fd6' },
   mikrotik: { shape: 'router', color: '#5b6573' },
   fortinet: { shape: 'firewall', color: '#e0392d' },
 }
@@ -149,6 +158,27 @@ function VmShape({ shape }: { shape: Shape }): JSX.Element {
           <circle cx="32" cy="28" r="7" strokeWidth="2.2" />
           <path d="M32 17 V21 M32 35 V39 M21 28 H25 M39 28 H43 M24 20 L27 23 M37 33 L40 36 M40 20 L37 23 M27 33 L24 36" strokeWidth="2" />
           <path d="M24 52 H40 M32 44 V52" />
+        </>
+      )
+    case 'wlc':
+      return (
+        <>
+          <rect x="6" y="36" width="52" height="18" rx="4" fill="currentColor" fillOpacity="0.16" />
+          <path d="M13 45 H21 M27 45 H35" strokeWidth="2" opacity="0.8" />
+          <circle cx="50" cy="45" r="1.6" fill="currentColor" stroke="none" />
+          <circle cx="32" cy="26" r="2.4" fill="currentColor" stroke="none" />
+          <path d="M25 21 C29 17 35 17 39 21 M19 15 C26 8 38 8 45 15" strokeWidth="2.2" />
+          <path d="M32 28 V36" strokeWidth="2" />
+        </>
+      )
+    case 'window':
+      return (
+        <>
+          <rect x="10" y="12" width="44" height="40" rx="3" fill="currentColor" fillOpacity="0.1" stroke="none" />
+          <rect x="12" y="14" width="19" height="17" rx="1.5" fill="currentColor" fillOpacity="0.5" />
+          <rect x="33" y="14" width="19" height="17" rx="1.5" fill="currentColor" fillOpacity="0.5" />
+          <rect x="12" y="33" width="19" height="17" rx="1.5" fill="currentColor" fillOpacity="0.5" />
+          <rect x="33" y="33" width="19" height="17" rx="1.5" fill="currentColor" fillOpacity="0.5" />
         </>
       )
     default:

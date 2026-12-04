@@ -111,6 +111,9 @@ func (r *Runtime) dirFor(labID, nodeID string) string {
 func (r *Runtime) pathsFor(labID, nodeID string, spec *rt.VMSpec) Paths {
 	dir := r.dirFor(labID, nodeID)
 	p := Paths{Node: nodeID, Dir: dir, Hash: nodeHash(labID, nodeID)}
+	if spec != nil && spec.Firmware == "uefi" {
+		p.OVMFCode, _, _ = findOVMF() // yoksa Create/Start açık hata verir
+	}
 	if spec != nil && spec.ISO {
 		p.Disk = filepath.Join(dir, "disk.qcow2")
 		p.ISO = spec.ImagePath
@@ -160,6 +163,15 @@ func (r *Runtime) Create(ctx context.Context, spec rt.NodeSpec) (rt.Handle, erro
 		return rt.Handle{}, err
 	}
 	p := r.pathsFor(spec.LabID, spec.NodeID, spec.VM)
+	if spec.VM.Firmware == "uefi" {
+		_, vars, err := findOVMF()
+		if err != nil {
+			return fail(err)
+		}
+		if err := copyFile(vars, p.OVMFVars()); err != nil {
+			return fail(fmt.Errorf("qemurt: OVMF VARS kopyalanamadı: %w", err))
+		}
+	}
 	var args []string
 	if spec.VM.ISO {
 		args = []string{"create", "-f", "qcow2", p.Disk, strconv.Itoa(spec.VM.DiskGB) + "G"}
@@ -420,6 +432,13 @@ func (r *Runtime) Start(ctx context.Context, h rt.Handle) error {
 		return err
 	}
 	defer logf.Close()
+	if v.spec.VM.Firmware == "uefi" && p.OVMFCode == "" {
+		code, _, err := findOVMF()
+		if err != nil {
+			return err
+		}
+		p.OVMFCode, v.paths.OVMFCode = code, code
+	}
 	nsenter, err := exec.LookPath("nsenter")
 	if err != nil {
 		return fmt.Errorf("qemurt: nsenter bulunamadı: %w", err)

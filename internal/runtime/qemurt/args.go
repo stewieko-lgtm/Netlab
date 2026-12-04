@@ -17,7 +17,10 @@ type Paths struct {
 	Dir  string // çalışma dizini
 	Disk string // qcow2 disk ya da overlay
 	ISO  string // ISO kurulumunda cdrom imajı (aksi hâlde boş)
-	Hash [2]byte
+	// OVMFCode UEFI firmware'inin salt okunur CODE dosyası (Firmware=="uefi" iken zorunlu);
+	// yazılabilir VARS kopyası VM dizinindeki OVMF_VARS.fd'dir.
+	OVMFCode string
+	Hash     [2]byte
 }
 
 func (p Paths) PidFile() string    { return filepath.Join(p.Dir, "qemu.pid") }
@@ -25,6 +28,7 @@ func (p Paths) SerialSock() string { return filepath.Join(p.Dir, "serial.sock") 
 func (p Paths) MonSock() string    { return filepath.Join(p.Dir, "mon.sock") }
 func (p Paths) VNCSock() string    { return filepath.Join(p.Dir, "vnc.sock") }
 func (p Paths) LogFile() string    { return filepath.Join(p.Dir, "qemu.log") }
+func (p Paths) OVMFVars() string   { return filepath.Join(p.Dir, "OVMF_VARS.fd") }
 
 // nodeHash (lab,düğüm) özetinin ilk iki baytıdır (netns adı ve MAC için).
 func nodeHash(labID, nodeID string) [2]byte {
@@ -98,11 +102,21 @@ func BuildArgs(spec *rt.VMSpec, p Paths, accel string) []string {
 	} else {
 		a = append(a, "-vga", "none")
 	}
-	if bus == "sata" {
+	if spec.Firmware == "uefi" {
+		a = append(a,
+			"-drive", "if=pflash,format=raw,readonly=on,file="+qesc(p.OVMFCode),
+			"-drive", "if=pflash,format=raw,file="+qesc(p.OVMFVars()))
+	}
+	switch bus {
+	case "scsi":
+		a = append(a, "-device", "virtio-scsi-pci,id=scsi0",
+			"-drive", "file="+qesc(p.Disk)+",if=none,id=d0,format=qcow2,cache=writeback",
+			"-device", "scsi-hd,drive=d0,bus=scsi0.0")
+	case "sata":
 		a = append(a, "-device", "ahci,id=ahci",
-			"-drive", "id=d0,if=none,file="+p.Disk+",format=qcow2,cache=writeback",
+			"-drive", "id=d0,if=none,file="+qesc(p.Disk)+",format=qcow2,cache=writeback",
 			"-device", "ide-hd,drive=d0,bus=ahci.0")
-	} else {
+	default:
 		a = append(a, "-drive", "file="+qesc(p.Disk)+",if="+bus+",format=qcow2,cache=writeback")
 	}
 	if p.ISO != "" {
@@ -113,6 +127,12 @@ func BuildArgs(spec *rt.VMSpec, p Paths, accel string) []string {
 		a = append(a,
 			"-netdev", "tap,id=nm,ifname="+mgmtTap+",script=no,downscript=no",
 			"-device", model+",netdev=nm,mac="+spec.MgmtMAC)
+	}
+	for i := 0; i < spec.ReservedNICs; i++ {
+		id := "r" + strconv.Itoa(i)
+		a = append(a,
+			"-netdev", "user,id="+id+",restrict=on",
+			"-device", model+",netdev="+id)
 	}
 	for i := range spec.IfNames {
 		id := "n" + strconv.Itoa(i)

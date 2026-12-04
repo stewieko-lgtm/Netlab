@@ -154,3 +154,29 @@ func TestResolveVMISO(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestResolveVMFirmwareReservedNICs(t *testing.T) {
+	e, lib := newImgEnv(t, 0)
+	res := NewVMResolver(templates.Catalog(), lib)
+	uploadReady(t, e, lib, "nexus9300v.qcow2", "cisco-n9kv", "10.3")
+	uploadReady(t, e, lib, "xrv9k.qcow2", "cisco-xrv9k", "7.10")
+	uploadReady(t, e, lib, "vjunos.qcow2", "vjunos-switch", "1")
+
+	spec, err := res("l", vmNode("cisco-n9kv", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.Firmware != "uefi" || spec.ReservedNICs != 0 || spec.Machine != "q35" || spec.DiskBus != "sata" || len(spec.IfNames) != 16 {
+		t.Errorf("n9kv: %+v", spec)
+	}
+	spec, err = res("l", vmNode("cisco-xrv9k", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.Firmware != "" || spec.ReservedNICs != 2 || !spec.MgmtNIC || len(spec.IfNames) != 8 {
+		t.Errorf("xrv9k: %+v", spec)
+	}
+	if spec, _ = res("l", vmNode("vjunos-switch", nil)); spec.Firmware != "" || spec.ReservedNICs != 0 {
+		t.Errorf("vjunos: %+v", spec)
+	}
+}

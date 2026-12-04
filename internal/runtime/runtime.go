@@ -51,10 +51,15 @@ type VMSpec struct {
 	IfNames                []string // veri arayüzleri (lab arayüz adları), sırasıyla NIC'lere eşlenir
 	MgmtNIC                bool     // true ise ilk NIC yönetim arayüzüdür (lab tarafında "mgmt0")
 	MgmtMAC                string
-	SMBIOS, ExtraArgs      []string
-	VNC                    bool
-	ReadyRegex             string
-	RequiresKVM            bool
+	// ReservedNICs mgmt'ten sonra, veri NIC'lerinden önce gelen ve hiçbir yere
+	// bağlanmayan (yalnızca "-netdev user,restrict=on") ayrılmış NIC sayısıdır.
+	ReservedNICs int
+	// Firmware "" (BIOS) ya da "uefi" (OVMF) olur.
+	Firmware          string
+	SMBIOS, ExtraArgs []string
+	VNC               bool
+	ReadyRegex        string
+	RequiresKVM       bool
 }
 
 // MgmtIfName VM yönetim arayüzünün lab tarafındaki adıdır.
@@ -129,9 +134,10 @@ var (
 
 // VM kaynak üst sınırları.
 const (
-	maxVMCPUs   = 64
-	maxVMRAMMB  = 262144
-	maxVMDiskGB = 4096
+	maxVMCPUs         = 64
+	maxVMRAMMB        = 262144
+	maxVMDiskGB       = 4096
+	maxVMReservedNICs = 8
 )
 
 func hasControl(s string) bool {
@@ -224,6 +230,12 @@ func ValidateVMSpec(v *VMSpec) error {
 		if hasControl(f.val) || !f.re.MatchString(f.val) {
 			return fmt.Errorf("runtime: vm %s %q geçersiz", f.name, f.val)
 		}
+	}
+	if v.Firmware != "" && v.Firmware != "uefi" {
+		return fmt.Errorf("runtime: vm firmware %q geçersiz (\"\" ya da \"uefi\")", v.Firmware)
+	}
+	if v.ReservedNICs < 0 || v.ReservedNICs > maxVMReservedNICs {
+		return fmt.Errorf("runtime: vm ayrılmış NIC sayısı %d geçersiz (0..%d)", v.ReservedNICs, maxVMReservedNICs)
 	}
 	for _, list := range [][]string{v.SMBIOS, v.ExtraArgs} {
 		for _, a := range list {

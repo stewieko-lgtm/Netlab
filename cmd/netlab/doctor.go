@@ -266,6 +266,24 @@ func doctorChecks(e env, path string) []check {
 			add(levelWarn, bin+" bulunamadı: VM cihazları çalışmaz", "`sudo apt install qemu-system-x86 qemu-utils`")
 		}
 	}
+	// UEFI firmware (OVMF): yalnızca UEFI isteyen cihazları etkiler
+	ovmfFound := ""
+	for _, d := range []string{"/usr/share/OVMF", "/usr/share/ovmf", "/usr/share/edk2/ovmf"} {
+		for _, pair := range [][2]string{{"OVMF_CODE_4M.fd", "OVMF_VARS_4M.fd"}, {"OVMF_CODE.fd", "OVMF_VARS.fd"}} {
+			if ovmfFound == "" {
+				_, errC := e.Stat(d + "/" + pair[0])
+				_, errV := e.Stat(d + "/" + pair[1])
+				if errC == nil && errV == nil {
+					ovmfFound = d + "/" + pair[0]
+				}
+			}
+		}
+	}
+	if ovmfFound != "" {
+		add(levelOK, "OVMF (UEFI firmware) var ("+ovmfFound+")", "")
+	} else {
+		add(levelWarn, "OVMF (UEFI firmware) bulunamadı: UEFI isteyen cihazlar (Nexus 9000v vb.) çalışmaz", "`sudo apt install ovmf`")
+	}
 	kvmMsg := "KVM yok — sanal sunucuda iç içe sanallaştırma (nested virtualization) açılmalı; VM'ler çok yavaş çalışır, Juniper vJunos/vSRX çalışmaz"
 	kvmFix := "VMware'de VT-x/EPT'yi açın (docs/vmware-hazirlik.md); bulutta nested virtualization destekleyen örnek türü seçin"
 	if _, err := e.Stat("/dev/kvm"); err != nil {
