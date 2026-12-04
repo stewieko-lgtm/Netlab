@@ -477,3 +477,23 @@ func TestCleanupStaleSkipsTouched(t *testing.T) {
 		t.Fatal("taze parça silinmemeliydi")
 	}
 }
+
+func TestDeleteDiskInUse(t *testing.T) {
+	needQemu(t)
+	l := newLib(t)
+	img := upload(t, l, "a.raw", bytes.Repeat([]byte{1}, 1000), 300)
+	var gotPath string
+	l.DiskInUse = func(p string) []string { gotPath = p; return []string{"lab1/vm1"} }
+	err := l.Delete(img.ID, nil)
+	var iu *InUseError
+	if !errors.As(err, &iu) || len(iu.Disks) != 1 || iu.Disks[0] != "lab1/vm1" || len(iu.Labs) != 0 {
+		t.Fatalf("InUseError bekleniyordu: %v", err)
+	}
+	if want, _, _ := l.Resolve(img.ID); gotPath != want {
+		t.Errorf("DiskInUse yolu %q, beklenen %q", gotPath, want)
+	}
+	l.DiskInUse = func(string) []string { return nil }
+	if err := l.Delete(img.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+}

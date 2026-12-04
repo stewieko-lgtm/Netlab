@@ -32,6 +32,7 @@ type Pool struct {
 	mu      sync.Mutex
 	entries map[string]*entry
 	used    map[int]bool
+	wg      sync.WaitGroup // serve ve handle goroutine'leri (CloseAll bekler)
 }
 
 type entry struct {
@@ -83,6 +84,7 @@ func (p *Pool) Open(key, target string) (int, error) {
 		}
 		e := &entry{key: key, target: target, port: port, ln: ln, conns: map[net.Conn]struct{}{}}
 		p.entries[key], p.used[port] = e, true
+		p.wg.Add(1)
 		go p.serve(e)
 		return port, nil
 	}
@@ -121,22 +123,29 @@ func (p *Pool) CloseLab(labID string) {
 	}
 }
 
-// CloseAll tüm proxy'leri kapatır.
+// CloseAll tüm proxy'leri kapatır ve arka plan goroutine'lerinin bitmesini bekler
+// (bundan sonra Log çağrılmaz).
 func (p *Pool) CloseAll() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	for _, e := range p.entries {
 		p.removeLocked(e)
 	}
+	p.mu.Unlock()
+	p.wg.Wait()
 }
 
 func (p *Pool) serve(e *entry) {
+	defer p.wg.Done()
 	for {
 		c, err := e.ln.Accept()
 		if err != nil {
 			return
 		}
-		go p.handle(e, c)
+		p.wg.Add(1) // serve hâlâ sayıldığı için Wait ile yarışmaz
+		go func() {
+			defer p.wg.Done()
+			p.handle(e, c)
+		}()
 	}
 }
 

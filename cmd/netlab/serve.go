@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -93,6 +94,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if d, ok := baseRT.(*docker.Runtime); ok {
+		d.Log = func(msg string, a ...any) { log.Warn(fmt.Sprintf(msg, a...)) }
 		pctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := d.Ping(pctx); err != nil {
 			log.Warn("Docker'a ulaşılamıyor; lab deploy başarısız olur (netlab doctor ile bakın)", "err", err)
@@ -121,6 +123,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "İmaj kütüphanesi başlatılamadı:", err)
 		return 1
 	}
+	lib.DiskInUse = qemuRT.DisksUsingImage
 	lib.CleanupStale(7 * 24 * time.Hour)
 	mgmtPool, err := cfg.VM.MgmtPrefix()
 	if err != nil {
@@ -158,12 +161,17 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		log.Warn("başlangıç temizliği tamamlanamadı", "err", err)
 	}
 	ccancel()
+	purgeOrphans(mgr, runtimeImpl, qemuRT, cfg.LabsDir(), log)
 
 	tr := trace.New()
 	stopAttach := trace.Attach(mgr, tr)
+	capMgr := trace.NewCaptureManager(trace.CaptureOptions{
+		Dir: filepath.Join(cfg.DataDir, "captures"), Resolve: mgr.LinkEndpoint, Log: log,
+	})
+	stopCapAttach := trace.AttachCaptures(mgr, capMgr)
 
 	srv := api.New(api.Options{
-		Store: st, Manager: mgr, Tracer: tr, Runtime: runtimeImpl,
+		Store: st, Manager: mgr, Tracer: tr, Captures: capMgr, Runtime: runtimeImpl,
 		PasswordHash: cfg.PasswordHash, SessionSecret: []byte(secret), Credentials: creds.Get,
 		DefaultImages: docker.DefaultImages, Logger: log,
 		Images: lib, Templates: cat, MaxUploadBytes: lib.MaxUploadBytes, WebProxy: wp,
@@ -172,6 +180,8 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, "Dinlenemedi:", err)
 		stopAttach()
+		stopCapAttach()
+		capMgr.Close()
 		tr.Close()
 		return 1
 	}
@@ -225,12 +235,45 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		code = 1
 	}
 	stopAttach()
+	stopCapAttach()
+	capMgr.Close()
 	tr.Close()
 	log.Info("kapatıldı")
 	return code
 }
 
 // destroyAll bilinen tüm lab'ları paralel yıkar; hepsi temizse true döner.
+// purgeOrphans store'da olmayan lab'ların kalıcı verisini (VM diskleri, durmuş
+// konteynerler) siler. Cleanup'tan sonra, hiçbir lab kurulmadan önce çağrılır.
+func purgeOrphans(m *lab.Manager, r rt.Runtime, q *qemurt.Runtime, labsDir string, log *slog.Logger) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cand := map[string]bool{}
+	if ids, err := q.PersistedLabs(ctx); err == nil {
+		for _, id := range ids {
+			cand[id] = true
+		}
+	}
+	if hs, err := r.ListAll(ctx); err == nil {
+		for _, h := range hs {
+			if h.LabID != "" {
+				cand[h.LabID] = true
+			}
+		}
+	}
+	for id := range cand {
+		// Bozuk (okunamayan) topoloji dosyası da lab'ın var olduğunu gösterir; yalnızca dosyası olmayanlar silinir.
+		if _, err := os.Stat(filepath.Join(labsDir, id+".json")); err == nil || !model.ValidID(id) {
+			continue
+		}
+		if err := m.PurgeLab(ctx, id); err != nil {
+			log.Warn("sahipsiz lab verisi silinemedi", "lab", id, "err", err)
+		} else {
+			log.Info("sahipsiz lab verisi silindi", "lab", id)
+		}
+	}
+}
+
 func destroyAll(m *lab.Manager, log *slog.Logger) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()

@@ -24,6 +24,8 @@ type Plumber interface {
 	SetImpairment(ns, ifname string, imp model.Impairment) error
 	// SetLinkUp ns içindeki arayüzü açar/kapatır.
 	SetLinkUp(ns, ifname string, up bool) error
+	// DeleteLink ns içindeki arayüzü siler (veth ise karşı ucu da gider); yoksa hata vermez.
+	DeleteLink(ns, ifname string) error
 	// SetupInternet bridge'i, NAT'ı ve dnsmasq'ı kurar; Close hepsini geri alır.
 	SetupInternet(bridge, cidr, uplinkIf string) (io.Closer, error)
 	// SetupMgmt VM yönetim ağını kurar: SetupInternet gibi bridge+NAT+dnsmasq,
@@ -91,6 +93,10 @@ func (realPlumber) SetImpairment(ns, ifname string, imp model.Impairment) error 
 
 func (realPlumber) SetLinkUp(ns, ifname string, up bool) error {
 	return withNS(ns, func(n netns.NsHandle) error { return netplumb.SetLinkUp(n, ifname, up) })
+}
+
+func (realPlumber) DeleteLink(ns, ifname string) error {
+	return withNS(ns, func(n netns.NsHandle) error { return netplumb.DeleteLink(n, ifname) })
 }
 
 func (realPlumber) SetupInternet(bridge, cidr, uplinkIf string) (io.Closer, error) {

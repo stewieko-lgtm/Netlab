@@ -136,8 +136,17 @@ func (r *Runtime) Create(ctx context.Context, spec rt.NodeSpec) (rt.Handle, erro
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	dir := r.dirFor(spec.LabID, spec.NodeID)
-	if _, err := os.Stat(dir); err == nil {
+	// spec.json yoksa dizin yalnızca kalıcı veri (overlay, VARS, disk.json) tutuyor olabilir.
+	if fileExists(filepath.Join(dir, "spec.json")) {
 		return rt.Handle{}, fmt.Errorf("qemurt: düğüm %s/%s zaten var", spec.LabID, spec.NodeID)
+	}
+	p := r.pathsFor(spec.LabID, spec.NodeID, spec.VM)
+	reuse, err := checkDisk(p, spec.VM)
+	if err != nil {
+		return rt.Handle{}, fmt.Errorf("qemurt: %s/%s: %w", spec.LabID, spec.NodeID, err)
+	}
+	if !reuse {
+		_ = os.RemoveAll(dir) // eski/yarım kalıcı veri
 	}
 	var name string
 	for salt := 0; ; salt++ {
@@ -155,15 +164,20 @@ func (r *Runtime) Create(ctx context.Context, spec rt.NodeSpec) (rt.Handle, erro
 	}
 	fail := func(err error) (rt.Handle, error) {
 		_ = netns.DeleteNamed(name)
-		_ = os.RemoveAll(dir)
+		if reuse {
+			_ = os.Remove(filepath.Join(dir, "spec.json")) // kalıcı veri korunur
+		} else {
+			_ = os.RemoveAll(dir)
+		}
 		return rt.Handle{}, err
 	}
 	if err := newNamedNS(name); err != nil {
-		_ = os.RemoveAll(dir)
+		if !reuse {
+			_ = os.RemoveAll(dir)
+		}
 		return rt.Handle{}, err
 	}
-	p := r.pathsFor(spec.LabID, spec.NodeID, spec.VM)
-	if spec.VM.Firmware == "uefi" {
+	if spec.VM.Firmware == "uefi" && !fileExists(p.OVMFVars()) {
 		_, vars, err := findOVMF()
 		if err != nil {
 			return fail(err)
@@ -172,18 +186,23 @@ func (r *Runtime) Create(ctx context.Context, spec rt.NodeSpec) (rt.Handle, erro
 			return fail(fmt.Errorf("qemurt: OVMF VARS kopyalanamadı: %w", err))
 		}
 	}
-	var args []string
-	if spec.VM.ISO {
-		args = []string{"create", "-f", "qcow2", p.Disk, strconv.Itoa(spec.VM.DiskGB) + "G"}
-	} else {
-		bf := "qcow2"
-		if spec.VM.ImageFormat == "raw" {
-			bf = "raw"
+	if !reuse {
+		var args []string
+		if spec.VM.ISO {
+			args = []string{"create", "-f", "qcow2", p.Disk, strconv.Itoa(spec.VM.DiskGB) + "G"}
+		} else {
+			bf := "qcow2"
+			if spec.VM.ImageFormat == "raw" {
+				bf = "raw"
+			}
+			args = []string{"create", "-f", "qcow2", "-F", bf, "-b", spec.VM.ImagePath, p.Disk}
 		}
-		args = []string{"create", "-f", "qcow2", "-F", bf, "-b", spec.VM.ImagePath, p.Disk}
-	}
-	if out, err := exec.CommandContext(ctx, r.opt.QemuImg, args...).CombinedOutput(); err != nil {
-		return fail(fmt.Errorf("qemurt: qemu-img: %w: %s", err, strings.TrimSpace(string(out))))
+		if out, err := exec.CommandContext(ctx, r.opt.QemuImg, args...).CombinedOutput(); err != nil {
+			return fail(fmt.Errorf("qemurt: qemu-img: %w: %s", err, strings.TrimSpace(string(out))))
+		}
+		if err := writeDiskMeta(dir, newDiskMeta(spec)); err != nil {
+			return fail(err)
+		}
 	}
 	b, _ := json.MarshalIndent(stored{NS: name, Spec: spec}, "", " ")
 	if err := os.WriteFile(filepath.Join(dir, "spec.json"), b, 0o644); err != nil {

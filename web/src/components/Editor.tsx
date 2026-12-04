@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {
   Background,
   BackgroundVariant,
@@ -12,11 +12,14 @@ import {
   type Connection,
   type FinalConnectionState,
   type IsValidConnection,
+  type Node,
+  type NodeChange,
 } from '@xyflow/react'
 import { api, ApiError } from '../api/client'
 import { EventsClient } from '../api/events'
-import type { Kind, WsMessage } from '../api/types'
+import type { AnnotationKind, Kind, WsMessage } from '../api/types'
 import { saveLab } from '../actions'
+import { annChangeToPatch, annotationsToNodes, splitChanges } from '../model/annotations'
 import { canConnect } from '../model/rules'
 import { isLocked, useEditor } from '../store/editor'
 import { useTrace } from '../store/trace'
@@ -24,9 +27,12 @@ import { clearTrace, ingestTrace } from '../trace/engine'
 import { freePosition } from '../model/place'
 import { isNarrow, useUi } from '../store/ui'
 import { Banners } from './Banners'
+import { AnnotationNodeComponent } from './annotations/AnnotationNode'
+import { AnnotationToolbar } from './annotations/AnnotationToolbar'
 import { BottomPanel } from './BottomPanel'
 import { CableEdgeComponent } from './CableEdge'
 import { ConnectDialog } from './ConnectDialog'
+import type { DeviceNode } from '../model/flow'
 import { DeviceNodeComponent, NODE_CENTER } from './DeviceNode'
 import { Inspector } from './Inspector'
 import { EdgeMenu } from './menus/EdgeMenu'
@@ -36,7 +42,7 @@ import { DND_MIME, DND_MIME_LEGACY, Palette } from './Palette'
 import { parseDnd } from '../model/vm'
 import { TopBar } from './TopBar'
 
-const nodeTypes = { device: DeviceNodeComponent }
+const nodeTypes = { device: DeviceNodeComponent, annotation: AnnotationNodeComponent }
 const edgeTypes = { cable: CableEdgeComponent }
 const KIND_COLOR: Record<Kind, string> = { pc: '#4c9aff', router: '#ff9f43', switch: '#3ddc97', internet: '#a78bfa', vm: '#2fb3a5' }
 
@@ -70,7 +76,9 @@ function handleMessage(labId: string, m: WsMessage): void {
 function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () => void; onLogout: () => void }) {
   const nodes = useEditor((s) => s.nodes)
   const edges = useEditor((s) => s.edges)
-  const onNodesChange = useEditor((s) => s.onNodesChange)
+  const annotations = useEditor((s) => s.annotations)
+  const selectedAnn = useEditor((s) => s.selectedAnnotation)
+  const onDeviceChanges = useEditor((s) => s.onNodesChange)
   const onEdgesChange = useEditor((s) => s.onEdgesChange)
   const addNode = useEditor((s) => s.addNode)
   const locked = useEditor((s) => isLocked(s.runtime.status))
@@ -78,6 +86,24 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
   const theme = useUi((s) => s.theme)
   const showToast = useUi((s) => s.showToast)
   const status = useEditor((s) => s.runtime.status)
+  const flowNodes = useMemo<Node[]>(() => [...nodes, ...annotationsToNodes(annotations, selectedAnn)], [nodes, annotations, selectedAnn])
+  // Not düğümlerinin değişiklikleri (taşıma, boyut, seçim, silme) not store'una yönlenir; kilitten etkilenmez.
+  const onNodesChange = useCallback(
+    (changes: NodeChange[]) => {
+      const { device, ann } = splitChanges(changes)
+      if (device.length) onDeviceChanges(device as NodeChange<DeviceNode>[])
+      const st = useEditor.getState()
+      for (const c of ann) {
+        const r = annChangeToPatch(c)
+        if (!r) continue
+        if ('patch' in r) st.updateAnnotation(r.id, r.patch)
+        else if ('remove' in r) st.removeAnnotation(r.id)
+        else if (r.select) st.selectAnnotation(r.id)
+        else if (useEditor.getState().selectedAnnotation === r.id) st.selectAnnotation(null)
+      }
+    },
+    [onDeviceChanges],
+  )
   const { screenToFlowPosition, fitView } = useReactFlow()
   const wrapRef = useRef<HTMLDivElement>(null)
   // fitView kimliği değişebilir; yükleme efektini tetiklemesin diye ref'te tutulur.
@@ -222,6 +248,25 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
     addNode(kind, pos, template)
   }
 
+  const addAnnotationAtCenter = (kind: AnnotationKind) => {
+    if (loading) return
+    const r = wrapRef.current?.getBoundingClientRect()
+    if (!r) return
+    const p = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 })
+    const size = kind === 'text' ? { w: 180, h: 60 } : kind === 'rect' ? { w: 240, h: 160 } : { w: 220, h: 150 }
+    // Art arda eklenenler tam üst üste binmesin.
+    const n = useEditor.getState().annotations.length % 6
+    const id = useEditor.getState().addAnnotation({
+      kind,
+      x: Math.round(p.x - size.w / 2) + n * 20,
+      y: Math.round(p.y - size.h / 2) + n * 20,
+      ...size,
+      ...(kind === 'text' ? {} : { opacity: 0.25, color: '#4c9aff' }),
+      text: kind === 'text' ? 'Not' : '',
+    })
+    useEditor.getState().selectAnnotation(id)
+  }
+
   if (loadError) {
     return (
       <div className="center-note">
@@ -242,7 +287,7 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
         <div className="canvas-wrap" ref={wrapRef} onDragOver={onDragOver} onDrop={onDrop} data-testid="canvas">
           {loading && <div className="loading">Yükleniyor…</div>}
           <ReactFlow
-            nodes={nodes}
+            nodes={flowNodes}
             edges={edges}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
@@ -256,7 +301,8 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
             isValidConnection={isValidConnection}
             connectionMode={ConnectionMode.Loose}
             nodesConnectable={!locked}
-            deleteKeyCode={locked ? null : ['Delete', 'Backspace']}
+            // Kilitliyken cihaz silme store'da süzülür; not silme yine çalışır.
+            deleteKeyCode={['Delete', 'Backspace']}
             colorMode={theme}
             minZoom={0.2}
             maxZoom={2}
@@ -286,6 +332,7 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
                 refit(true)
               }}
             />
+            <AnnotationToolbar onAdd={addAnnotationAtCenter} />
             <PacketLayer />
             <MiniMap position="top-right" pannable zoomable ariaLabel="Mini harita" nodeColor={(n) => KIND_COLOR[(n.data as { kind: Kind }).kind] ?? '#888'} />
             {locked && (

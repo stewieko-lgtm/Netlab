@@ -63,3 +63,10 @@ type DiskPorter interface {
 	ExportDisk(ctx context.Context, lab, node string) (path, backing string, cleanup func(), err error)
 	ImportDisk(ctx context.Context, lab, node, src, backingPath string) error
 }
+
+// WarningSource düğüm oluşturma/başlatma sırasında biriken uyarıları (ör. kalıcı
+// konteyner spec değişikliği nedeniyle yeniden oluşturuldu) sunan runtime'dır.
+type WarningSource interface {
+	// TakeWarnings düğüm için biriken uyarıları döner ve temizler.
+	TakeWarnings(labID, nodeID string) []string
+}

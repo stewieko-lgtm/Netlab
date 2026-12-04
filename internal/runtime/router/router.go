@@ -30,6 +30,7 @@ var (
 	_ rt.Snapshotter     = (*Router)(nil)
 	_ rt.UsageProber     = (*Router)(nil)
 	_ rt.DiskPorter      = (*Router)(nil)
+	_ rt.WarningSource   = (*Router)(nil)
 )
 
 // New byKind eşlemesinden bir Router kurar. En az bir runtime gerekir; aynı
@@ -346,4 +347,15 @@ func (r *Router) ImportDisk(ctx context.Context, lab, node, src, backingPath str
 		return err
 	}
 	return d.ImportDisk(ctx, lab, node, src, backingPath)
+}
+
+// TakeWarnings uyarı kaynağı olan tüm alt runtime'lardan (ada göre sıralı) uyarıları toplar.
+func (r *Router) TakeWarnings(labID, nodeID string) []string {
+	var out []string
+	for _, n := range r.names {
+		if w, ok := r.byName[n].(rt.WarningSource); ok {
+			out = append(out, w.TakeWarnings(labID, nodeID)...)
+		}
+	}
+	return out
 }

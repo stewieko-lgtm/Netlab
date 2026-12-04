@@ -56,6 +56,12 @@ func (s *Server) imgErr(w http.ResponseWriter, err error) {
 	case errors.As(err, &om):
 		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "offset": om.Have})
 	case errors.As(err, &iu):
+		if len(iu.Labs) == 0 && len(iu.Disks) > 0 {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error": "imaj kalıcı disklerde kullanımda; önce ilgili düğümlerin diskini sıfırlayın",
+				"labs":  []string{}, "disks": iu.Disks})
+			break
+		}
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "imaj kullanımda", "labs": iu.Labs})
 	case errors.As(err, &mbe):
 		writeError(w, http.StatusRequestEntityTooLarge, "Parça çok büyük (en fazla 32 MiB).")

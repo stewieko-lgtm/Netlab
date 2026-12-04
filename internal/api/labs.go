@@ -219,6 +219,10 @@ func (s *Server) handleDeleteLab(w http.ResponseWriter, r *http.Request) {
 		s.storeErr(w, "delete", id, err)
 		return
 	}
+	s.purgeLabData(id)
+	if s.o.Captures != nil {
+		s.o.Captures.DeleteLab(id)
+	}
 	if s.o.WebProxy != nil {
 		s.o.WebProxy.CloseLab(id)
 	}

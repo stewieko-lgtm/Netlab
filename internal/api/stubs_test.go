@@ -8,17 +8,13 @@ import (
 	"testing"
 )
 
-// Aşama 3 iskelet uçları: kayıtlı olmalı, kimlik doğrulama gerektirmeli ve 501 dönmeli.
+// Hâlâ gerçekleştirilmemiş uçlar (snapshot, lab zip dışa/içe aktarma; yakalama uçları
+// Options.Captures nil iken): kayıtlı olmalı, kimlik doğrulama gerektirmeli ve 501 dönmeli.
 var stubRoutes = []struct{ method, path string }{
-	{"GET", "/api/labs/l1/disks"},
-	{"POST", "/api/labs/l1/nodes/vm1/reset"},
-	{"POST", "/api/labs/l1/reset"},
-	{"GET", "/api/day0/skeleton?kind=router"},
 	{"GET", "/api/labs/l1/nodes/vm1/snapshots"},
 	{"POST", "/api/labs/l1/nodes/vm1/snapshots"},
 	{"POST", "/api/labs/l1/nodes/vm1/snapshots/s1/revert"},
 	{"DELETE", "/api/labs/l1/nodes/vm1/snapshots/s1"},
-	{"POST", "/api/labs/l1/nodes/actions"},
 	{"POST", "/api/labs/l1/links/l1/captures"},
 	{"GET", "/api/labs/l1/captures"},
 	{"POST", "/api/labs/l1/captures/c1/stop"},
@@ -26,10 +22,8 @@ var stubRoutes = []struct{ method, path string }{
 	{"DELETE", "/api/labs/l1/captures/c1"},
 	{"GET", "/api/labs/l1/links/l1/pcap-stream"},
 	{"GET", "/ws/capture/l1/c1"},
-	{"PUT", "/api/labs/l1/links/l1/impair"},
 	{"GET", "/api/labs/l1/export"},
 	{"POST", "/api/labs/import"},
-	{"GET", "/api/system"},
 }
 
 func TestStage3RoutesNotImplemented(t *testing.T) {

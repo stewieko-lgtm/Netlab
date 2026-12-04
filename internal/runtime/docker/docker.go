@@ -29,6 +29,8 @@ const (
 	DefaultSocket = "/var/run/docker.sock"
 	LabelLab      = "netlab.lab"
 	LabelNode     = "netlab.node"
+	// LabelSpec NodeSpec'in kararlı sha256 özetidir (kalıcı konteynerin yeniden kullanımı için).
+	LabelSpec = "netlab.spec"
 )
 
 // DefaultImages tür -> varsayılan imaj.
@@ -44,6 +46,11 @@ type Runtime struct {
 	stopTimeout int
 	// kill host pid'li süreç ağacını öldürür (testte değiştirilir).
 	kill func(pid int) error
+	// Log (nil olabilir) kalıcılık uyarılarını günlüğe yazar; ayrıca TakeWarnings ile alınabilir.
+	Log func(format string, a ...any)
+
+	wmu      sync.Mutex
+	warnings map[string][]string // "lab/node" -> uyarılar
 }
 
 // New soket yolu ile bir Runtime döner (boşsa DefaultSocket). Bağlanmaz.
@@ -132,13 +139,21 @@ func (r *Runtime) Create(ctx context.Context, spec rt.NodeSpec) (rt.Handle, erro
 	}
 	req := createReq{
 		Image: img, Hostname: host, Env: env,
-		Labels: map[string]string{LabelLab: spec.LabID, LabelNode: spec.NodeID},
+		Labels: map[string]string{LabelLab: spec.LabID, LabelNode: spec.NodeID, LabelSpec: specHash(img, host, spec.Kind, env)},
 		// Ana süreç (imajın CMD'si) çalışmaya devam etmeli; stdin açık tutulur.
 		Tty: true, OpenStdin: true,
 		HostConfig: hostConfig{NetworkMode: "none", Privileged: true, Init: true, RestartPolicy: restartPolicy{Name: "no"}},
 	}
 	var resp struct{ Id string }
 	_, err := r.c.do(ctx, "POST", "/containers/create", url.Values{"name": {containerName(spec.LabID, spec.NodeID)}}, req, &resp)
+	if isStatus(err, 409) { // ad kullanımda: Release ile bırakılmış kalıcı konteyner olabilir
+		if id, ok, rerr := r.adopt(ctx, spec, req, &resp); ok {
+			if rerr != nil {
+				return rt.Handle{}, rerr
+			}
+			return rt.Handle{LabID: spec.LabID, NodeID: spec.NodeID, ID: id}, nil
+		}
+	}
 	if isStatus(err, 404) { // create'te 404: imaj yerelde yok
 		return rt.Handle{}, imageNotFound(img, err)
 	}

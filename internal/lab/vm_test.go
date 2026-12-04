@@ -504,3 +504,28 @@ func TestMgmtMACFormat(t *testing.T) {
 		t.Errorf("MAC biçimi: %s", a)
 	}
 }
+
+// Booting vm durdurulunca eski izleyici durumu bozmaz; yeniden başlatınca
+// yeni izleyici running yapar.
+func TestVMStopBootingWatcherThenRestart(t *testing.T) {
+	m, _, _ := newVMMgr(&VMSupport{Resolve: testResolve(256)}, fake.WithReady(120*time.Millisecond, nil))
+	ctx := context.Background()
+	if err := m.Deploy(ctx, mixedTopo("lab9")); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := m.State("lab9"); st.Nodes["vm1"].Status != StatusBooting {
+		t.Fatalf("vm1 %q, booting bekleniyordu", st.Nodes["vm1"].Status)
+	}
+	if acc, rej, err := m.NodeAction(ctx, "lab9", ActionStop, []string{"vm1"}); err != nil || len(acc) != 1 {
+		t.Fatalf("stop: %v %v %v", acc, rej, err)
+	}
+	waitNode(t, m, "lab9", "vm1", StatusStopped)
+	time.Sleep(250 * time.Millisecond) // eski izleyicinin süresi dolar
+	if st, _ := m.State("lab9"); st.Nodes["vm1"].Status != StatusStopped {
+		t.Fatalf("eski izleyici durumu bozdu: %q", st.Nodes["vm1"].Status)
+	}
+	if acc, rej, err := m.NodeAction(ctx, "lab9", ActionStart, []string{"vm1"}); err != nil || len(acc) != 1 {
+		t.Fatalf("start: %v %v %v", acc, rej, err)
+	}
+	waitNode(t, m, "lab9", "vm1", StatusRunning)
+}

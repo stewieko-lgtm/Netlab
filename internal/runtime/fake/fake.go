@@ -57,6 +57,7 @@ type Runtime struct {
 	binds      map[string][]string // Handle.ID -> bağlanan arayüzler
 	vncPeers   []net.Conn
 	usage      map[string]rt.Usage // Handle.ID -> SetUsage ile verilen değer
+	warnings   map[string][]string // "lab/node" -> AddWarning ile verilen uyarılar
 }
 
 // Option New için seçenektir.
@@ -103,6 +104,7 @@ var (
 	_ rt.ReadyWaiter     = (*Runtime)(nil)
 	_ rt.VNCDialer       = (*Runtime)(nil)
 	_ rt.UsageProber     = (*Runtime)(nil)
+	_ rt.WarningSource   = (*Runtime)(nil)
 )
 
 func (r *Runtime) Name() string { return r.name }
@@ -428,4 +430,25 @@ func (r *Runtime) Usage(ctx context.Context, h rt.Handle) (rt.Usage, error) {
 		return rt.Usage{}, rt.ErrNotFound
 	}
 	return r.usage[h.ID], nil
+}
+
+// AddWarning (lab, düğüm) için bir sonraki TakeWarnings'te dönecek uyarı ekler.
+func (r *Runtime) AddWarning(labID, nodeID, msg string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.warnings == nil {
+		r.warnings = map[string][]string{}
+	}
+	k := labID + "/" + nodeID
+	r.warnings[k] = append(r.warnings[k], msg)
+}
+
+// TakeWarnings AddWarning ile eklenen uyarıları döner ve temizler.
+func (r *Runtime) TakeWarnings(labID, nodeID string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := labID + "/" + nodeID
+	w := r.warnings[k]
+	delete(r.warnings, k)
+	return w
 }

@@ -52,7 +52,7 @@ func healthyEnv(t *testing.T) (env, string) {
 				return fakeFI{}, nil
 			}
 			switch p {
-			case "/dev/kvm", "/dev/net/tun", "/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd":
+			case "/sys/module/sch_netem", "/dev/kvm", "/dev/net/tun", "/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd":
 				return fakeFI{}, nil
 			}
 			return nil, os.ErrNotExist // wireless, imaj dizini yok
@@ -70,6 +70,9 @@ func healthyEnv(t *testing.T) (env, string) {
 		Listen:    func(string) error { return errors.New("kullanımda") },
 		OpenRW:    func(string) error { return nil },
 		FreeBytes: func(string) (uint64, error) { return 100 << 30, nil },
+		ReadGzip:  func(string) ([]byte, error) { return nil, os.ErrNotExist },
+		Glob:      func(string) ([]string, error) { return nil, nil },
+		KernelRel: func() string { return "6.8.0-test" },
 	}, path
 }
 
@@ -87,7 +90,7 @@ func TestDoctorHealthy(t *testing.T) {
 		t.Fatalf("beklenmedik: %d\n%s", code, out)
 	}
 	for _, s := range []string{"root olarak", "Parola tanımlı", "izinleri 0600", "Docker API erişilebilir",
-		"netlab/alpine-pc:latest imajı var", "dnsmasq var", "ip_forward", "Uplink arayüzü ens33", "İnternete çıkış var", "qemu-img var", "OVMF (UEFI firmware) var", "/dev/kvm var ve erişilebilir", "KVM nested etkin", "/dev/net/tun var", "boş alan var", "Toplam bellek: 15.6 GiB", "dinliyor", "Her şey yolunda"} {
+		"netlab/alpine-pc:latest imajı var", "dnsmasq var", "ip_forward", "Uplink arayüzü ens33", "İnternete çıkış var", "qemu-img var", "OVMF (UEFI firmware) var", "/dev/kvm var ve erişilebilir", "KVM nested etkin", "/dev/net/tun var", "sch_netem (netem) çekirdek modülü yüklü", "boş alan var", "Toplam bellek: 15.6 GiB", "dinliyor", "Her şey yolunda"} {
 		if !strings.Contains(out, s) {
 			t.Errorf("çıktıda %q yok:\n%s", s, out)
 		}
@@ -247,6 +250,63 @@ func TestDoctorFailures(t *testing.T) {
 				if !strings.Contains(out, s) {
 					t.Errorf("çıktıda %q yok:\n%s", s, out)
 				}
+			}
+		})
+	}
+}
+
+func TestDoctorNetem(t *testing.T) {
+	noMod := func(e *env) {
+		st := e.Stat
+		e.Stat = func(p string) (os.FileInfo, error) {
+			if p == "/sys/module/sch_netem" {
+				return nil, os.ErrNotExist
+			}
+			return st(p)
+		}
+	}
+	cases := []struct {
+		name   string
+		mutate func(e *env)
+		want   []string
+		absent string
+	}{
+		{"modül yüklü", func(e *env) {}, []string{"✓ sch_netem (netem) çekirdek modülü yüklü"}, "⚠ sch_netem"},
+		{"config=y", func(e *env) {
+			noMod(e)
+			e.ReadGzip = func(string) ([]byte, error) { return []byte("# x\nCONFIG_NET_SCH_NETEM=y\n"), nil }
+		}, []string{"✓ netem çekirdeğe gömülü"}, "⚠"},
+		{"config=m", func(e *env) {
+			noMod(e)
+			e.ReadGzip = func(string) ([]byte, error) { return []byte("CONFIG_NET_SCH_NETEM=m\n"), nil }
+		}, []string{"⚠ sch_netem modülü şu an yüklü değil", "modprobe sch_netem"}, ""},
+		{"ko bulundu", func(e *env) {
+			noMod(e)
+			e.Glob = func(p string) ([]string, error) {
+				if !strings.Contains(p, "/lib/modules/6.8.0-test/") || !strings.HasSuffix(p, "sch_netem.ko*") {
+					t.Errorf("beklenmeyen glob %q", p)
+				}
+				return []string{"/lib/modules/6.8.0-test/kernel/net/sched/sch_netem.ko.zst"}, nil
+			}
+		}, []string{"⚠ sch_netem modülü kurulu ama yüklü değil", "sch_netem.ko.zst", "modprobe sch_netem"}, ""},
+		{"hiçbiri yok", func(e *env) { noMod(e) },
+			[]string{"⚠ link bozma (gecikme/kayıp) çalışmaz: çekirdekte sch_netem yok", "linux-modules-extra-$(uname -r)"}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e, path := healthyEnv(t)
+			c.mutate(&e)
+			out, code := doctorOut(t, e, path)
+			if code != 0 || strings.Contains(out, "✗") {
+				t.Fatalf("netem uyarı düzeyinde olmalı (çıkış %d):\n%s", code, out)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("çıktıda %q yok:\n%s", w, out)
+				}
+			}
+			if c.absent != "" && strings.Contains(out, c.absent) {
+				t.Errorf("çıktıda %q olmamalı:\n%s", c.absent, out)
 			}
 		})
 	}

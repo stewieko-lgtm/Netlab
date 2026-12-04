@@ -57,6 +57,8 @@ interface EditorState {
   nodes: DeviceNode[]
   edges: CableEdge[]
   annotations: Annotation[]
+  /** Seçili not (RF'de `ann:<id>` düğümü). */
+  selectedAnnotation: string | null
   dirty: boolean
   saving: boolean
   conflict: boolean
@@ -85,6 +87,8 @@ interface EditorState {
   addAnnotation: (a: Omit<Annotation, 'id'> & { id?: string }) => string
   updateAnnotation: (id: string, patch: Partial<Omit<Annotation, 'id'>>) => void
   removeAnnotation: (id: string) => void
+  /** Notu seçer (null = seçimi kaldırır); not seçilince cihaz/kablo seçimi temizlenir. */
+  selectAnnotation: (id: string | null) => void
   setNodeDay0: (id: string, day0: string) => void
   setLinkImpair: (id: string, impair: Impairment | undefined) => void
   /** Sunucu yeni sürüm döndürünce (ör. impair PUT) yerel sürümü eşitler; dirty'ye dokunmaz. */
@@ -102,6 +106,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   nodes: [],
   edges: [],
   annotations: [],
+  selectedAnnotation: null,
   dirty: false,
   saving: false,
   conflict: false,
@@ -118,6 +123,7 @@ export const useEditor = create<EditorState>((set, get) => ({
       nodes,
       edges,
       annotations,
+      selectedAnnotation: null,
       dirty: false,
       conflict: false,
       saving: false,
@@ -125,7 +131,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     })
   },
 
-  reset: () => set({ meta: null, nodes: [], edges: [], annotations: [], dirty: false, conflict: false, runtime: emptyRuntime() }),
+  reset: () => set({ meta: null, nodes: [], edges: [], annotations: [], selectedAnnotation: null, dirty: false, conflict: false, runtime: emptyRuntime() }),
 
   // Kaydetme sırasında kullanıcı başka bir şey değiştirmiş olabilir; yalnızca sürüm bilgisi güncellenir.
   markSaved: (t) =>
@@ -282,7 +288,23 @@ export const useEditor = create<EditorState>((set, get) => ({
   updateAnnotation: (id, patch) =>
     set((s) => ({ annotations: s.annotations.map((a) => (a.id === id ? { ...a, ...patch, id } : a)), dirty: true })),
 
-  removeAnnotation: (id) => set((s) => ({ annotations: s.annotations.filter((a) => a.id !== id), dirty: true })),
+  removeAnnotation: (id) =>
+    set((s) => ({
+      annotations: s.annotations.filter((a) => a.id !== id),
+      selectedAnnotation: s.selectedAnnotation === id ? null : s.selectedAnnotation,
+      dirty: true,
+    })),
+
+  selectAnnotation: (id) =>
+    set((s) =>
+      id === null
+        ? s.selectedAnnotation === null ? {} : { selectedAnnotation: null }
+        : {
+            selectedAnnotation: id,
+            nodes: s.nodes.some((n) => n.selected) ? s.nodes.map((n) => (n.selected ? { ...n, selected: false } : n)) : s.nodes,
+            edges: s.edges.some((e) => e.selected) ? s.edges.map((e) => (e.selected ? { ...e, selected: false } : e)) : s.edges,
+          },
+    ),
 
   setNodeDay0: (id, day0) => {
     if (isLocked(get().runtime.status)) return

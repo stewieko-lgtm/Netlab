@@ -1,6 +1,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -49,6 +50,38 @@ type env struct {
 	Listen      func(addr string) error // addr'in dinlenebilir (boş) olup olmadığını söyler
 	OpenRW      func(path string) error // aygıtın okunup yazılabildiğini denetler
 	FreeBytes   func(path string) (uint64, error)
+	ReadGzip    func(path string) ([]byte, error)      // gzip dosyasının açılmış içeriği (/proc/config.gz)
+	Glob        func(pattern string) ([]string, error) // filepath.Glob
+	KernelRel   func() string                          // uname -r
+}
+
+func readGzipFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	zr, err := gzip.NewReader(f)
+	if err != nil {
+		return nil, err
+	}
+	defer zr.Close()
+	return io.ReadAll(zr)
+}
+
+func kernelRelease() string {
+	var u syscall.Utsname
+	if syscall.Uname(&u) != nil {
+		return ""
+	}
+	b := make([]byte, 0, len(u.Release))
+	for _, c := range u.Release {
+		if c == 0 {
+			break
+		}
+		b = append(b, byte(c))
+	}
+	return string(b)
 }
 
 func realEnv() env {
@@ -62,6 +95,9 @@ func realEnv() env {
 			out, err := exec.Command(name, args...).CombinedOutput()
 			return string(out), err
 		},
+		ReadGzip:    readGzipFile,
+		Glob:        filepath.Glob,
+		KernelRel:   kernelRelease,
 		DockerPing:  d.Ping,
 		HasImage:    d.HasImage,
 		Uplink:      netplumb.UplinkInterface,
@@ -315,6 +351,9 @@ func doctorChecks(e env, path string) []check {
 		add(levelOK, "/dev/net/tun var", "")
 	}
 
+	// netem (link bozma: gecikme/kayıp); uyarı düzeyi
+	checkNetem(e, add)
+
 	// imaj dizini boş alanı
 	dir := cfg.ImagesDir()
 	for dir != "/" && dir != "." {
@@ -366,4 +405,36 @@ func doctorChecks(e env, path string) []check {
 		}
 	}
 	return cs
+}
+
+// checkNetem çekirdekte sch_netem desteğini denetler (yalnızca uyarı verir).
+func checkNetem(e env, add func(level int, msg, fix string)) {
+	const loadHint = "`sudo modprobe sch_netem` (kalıcı: `echo sch_netem | sudo tee /etc/modules-load.d/netlab.conf`)"
+	if _, err := e.Stat("/sys/module/sch_netem"); err == nil {
+		add(levelOK, "sch_netem (netem) çekirdek modülü yüklü", "")
+		return
+	}
+	if e.ReadGzip != nil {
+		if b, err := e.ReadGzip("/proc/config.gz"); err == nil {
+			for _, ln := range strings.Split(string(b), "\n") {
+				switch strings.TrimSpace(ln) {
+				case "CONFIG_NET_SCH_NETEM=y":
+					add(levelOK, "netem çekirdeğe gömülü (CONFIG_NET_SCH_NETEM=y)", "")
+					return
+				case "CONFIG_NET_SCH_NETEM=m":
+					add(levelWarn, "sch_netem modülü şu an yüklü değil (CONFIG_NET_SCH_NETEM=m): link bozma (gecikme/kayıp) için gerekir", "modprobe sch_netem ile yüklenebilir: "+loadHint)
+					return
+				}
+			}
+		}
+	}
+	if e.Glob != nil && e.KernelRel != nil {
+		if rel := e.KernelRel(); rel != "" {
+			if m, err := e.Glob("/lib/modules/" + rel + "/kernel/net/sched/sch_netem.ko*"); err == nil && len(m) > 0 {
+				add(levelWarn, "sch_netem modülü kurulu ama yüklü değil ("+m[0]+"): link bozma (gecikme/kayıp) için gerekir", "modprobe sch_netem ile yüklenebilir: "+loadHint)
+				return
+			}
+		}
+	}
+	add(levelWarn, "link bozma (gecikme/kayıp) çalışmaz: çekirdekte sch_netem yok", "Ubuntu'da linux-modules-extra-$(uname -r) paketini kurun: `sudo apt install linux-modules-extra-$(uname -r)`; ardından `sudo modprobe sch_netem`")
 }

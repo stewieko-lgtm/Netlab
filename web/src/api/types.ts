@@ -256,6 +256,6 @@ export interface SystemInfo {
   mem: { total: number; used: number; avail: number }
   disk: { path: string; total: number; free: number }
   load: [number, number, number]
-  labs: { labId: string; nodes: { nodeId: string; cpuPct: number; rssBytes: number }[] }[]
+  labs: { labId: string; nodes: { nodeId: string; cpuPct: number; rssBytes: number; unsupported?: boolean }[] }[]
   time: string
 }

@@ -9,6 +9,7 @@ import { consoleKinds, hasConsole, WEB_HINT, WEB_HTTPS_NOTE } from '../model/con
 import { useState } from 'react'
 import { useUi } from '../store/ui'
 import { DeviceIcon } from './DeviceIcons'
+import { AnnotationInspector } from './annotations/AnnotationInspector'
 
 const KIND_LABEL = { pc: 'Bilgisayar', router: 'Yönlendirici', switch: 'Anahtar', internet: 'İnternet', vm: 'Sanal makine' } as const
 
@@ -371,6 +372,7 @@ export function Inspector() {
   const locked = useEditor((s) => isLocked(s.runtime.status))
   const selNodes = nodes.filter((n) => n.selected)
   const selEdges = edges.filter((e) => e.selected)
+  const annotation = useEditor((s) => s.annotations.find((a) => a.id === s.selectedAnnotation))
   const node = selNodes.length === 1 && selEdges.length === 0 ? selNodes[0] : undefined
   const edge = selEdges.length === 1 && selNodes.length === 0 ? selEdges[0] : undefined
 
@@ -388,13 +390,15 @@ export function Inspector() {
       </div>
       {locked && <span className="readonly-tag">Çalışırken salt okunur</span>}
       <div className="inspector-scroll">
-      {node ? (
+      {annotation && selNodes.length === 0 && selEdges.length === 0 ? (
+        <AnnotationInspector key={annotation.id} annotation={annotation} />
+      ) : node ? (
         <NodeInspector key={node.id} node={node} edges={edges} locked={locked} />
       ) : edge ? (
         <EdgeInspector key={edge.id} edge={edge} locked={locked} />
       ) : (
         <div className="empty-note">
-          <p>Bir cihaz ya da kablo seçin.</p>
+          <p>Bir cihaz, kablo ya da not seçin.</p>
           <p className="muted small">
             {nodes.length} cihaz · {edges.length} kablo
           </p>

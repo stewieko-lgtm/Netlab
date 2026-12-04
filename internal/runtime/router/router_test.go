@@ -342,3 +342,26 @@ func TestExtensionsDispatch(t *testing.T) {
 		}
 	}
 }
+
+func TestTakeWarningsAggregates(t *testing.T) {
+	d := fake.New(fake.WithName("docker"))
+	q := fake.New(fake.WithName("qemu"), fake.WithKinds(model.KindVM))
+	p := plain{fake.New(fake.WithName("plain"))}
+	r, err := New(map[model.NodeKind]rt.Runtime{model.KindPC: d, model.KindVM: q, model.KindRouter: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.AddWarning("l", "n1", "docker uyarısı")
+	q.AddWarning("l", "n1", "qemu uyarısı")
+	q.AddWarning("l", "diger", "başka düğüm")
+	got := r.TakeWarnings("l", "n1")
+	if len(got) != 2 || got[0] != "docker uyarısı" || got[1] != "qemu uyarısı" {
+		t.Errorf("TakeWarnings = %v", got)
+	}
+	if again := r.TakeWarnings("l", "n1"); len(again) != 0 {
+		t.Errorf("ikinci çağrı boş olmalı: %v", again)
+	}
+	if other := r.TakeWarnings("l", "diger"); len(other) != 1 {
+		t.Errorf("diğer düğüm: %v", other)
+	}
+}

@@ -4,6 +4,7 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -348,4 +349,94 @@ func TestQemurtPing(t *testing.T) {
 	cp := hs
 	hs = nil
 	qemurtCleanup(t, r, lab, cp...)
+}
+
+// TestQemurtPersist Release sonrası kalıcı overlay'in yeniden Create'te aynen
+// kullanıldığını, imaj değişince ErrDiskImageMismatch döndüğünü ve ResetNode'u doğrular.
+func TestQemurtPersist(t *testing.T) {
+	qemurtNew(t) // root/qemu kontrolü (yoksa Skip)
+	img := qemurtImage(t)
+	ctx := context.Background()
+	vms := t.TempDir()
+	r := qemurt.New(qemurt.Options{VMsDir: vms, AllowTCG: true, Log: t.Logf, StopTimeout: 3 * time.Second})
+	const lab = "qrtpers1"
+	spec := qemurtSpec(lab, "vm1", img)
+	h, err := r.Create(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Remove(ctx, h); _ = r.PurgeLab(ctx, lab) })
+	ov := filepath.Join(vms, lab, "vm1", "overlay.qcow2")
+	// Overlay'e iz bırak (qemu-io yoksa yalnızca dosya kimliği/mtime doğrulanır).
+	_, ioErr := exec.LookPath("qemu-io")
+	if ioErr == nil {
+		if out, err := exec.Command("qemu-io", "-c", "write -P 0xab 0 4k", ov).CombinedOutput(); err != nil {
+			t.Fatalf("qemu-io write: %v: %s", err, out)
+		}
+	}
+	// Kısa süre çalıştır, sonra Release (süreç durur, netns silinir).
+	if err := r.Start(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Second)
+	if err := r.Release(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat("/run/netns/" + h.ID); err == nil {
+		t.Errorf("netns %s kaldı", h.ID)
+	}
+	if left, _ := r.List(ctx, lab); len(left) != 0 {
+		t.Errorf("Release sonrası düğüm listede: %+v", left)
+	}
+	st2, err := os.Stat(ov)
+	if err != nil {
+		t.Fatalf("overlay Release'te silindi: %v", err)
+	}
+	pi, err := r.Persisted(ctx, lab)
+	if err != nil || len(pi) != 1 || pi[0].NodeID != "vm1" || pi[0].SizeBytes <= 0 {
+		t.Fatalf("Persisted: %+v %v", pi, err)
+	}
+	if err := r.ResetNode(ctx, lab, "nonexistent"); err != nil {
+		t.Errorf("olmayan düğüm reset: %v", err)
+	}
+
+	// Yeniden Create: aynı overlay.
+	h2, err := r.Create(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st3, err := os.Stat(ov)
+	if err != nil || !os.SameFile(st2, st3) || !st2.ModTime().Equal(st3.ModTime()) || st2.Size() != st3.Size() {
+		t.Fatalf("overlay yeniden kullanılmadı: %v / %v (%v)", st2, st3, err)
+	}
+	if ioErr == nil {
+		if out, err := exec.Command("qemu-io", "-c", "read -P 0xab 0 4k", ov).CombinedOutput(); err != nil || strings.Contains(string(out), "Pattern verification failed") {
+			t.Fatalf("overlay izi kayboldu: %v: %s", err, out)
+		}
+	}
+	// Çalışırken ResetNode ErrBusy; Release sonrası imaj değişince uyuşmazlık.
+	if err := r.ResetNode(ctx, lab, "vm1"); !errors.Is(err, rt.ErrBusy) {
+		t.Errorf("kurulu düğüm reset: ErrBusy bekleniyordu: %v", err)
+	}
+	if err := r.Release(ctx, h2); err != nil {
+		t.Fatal(err)
+	}
+	imgSt, err := os.Stat(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(img, later, later); err != nil {
+		t.Skipf("imaj mtime değiştirilemedi: %v", err)
+	}
+	defer func() { _ = os.Chtimes(img, imgSt.ModTime(), imgSt.ModTime()) }()
+	if _, err := r.Create(ctx, spec); !errors.Is(err, qemurt.ErrDiskImageMismatch) {
+		t.Fatalf("ErrDiskImageMismatch bekleniyordu: %v", err)
+	}
+	if err := r.ResetNode(ctx, lab, "vm1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(ov); err == nil {
+		t.Error("reset overlay'i silmedi")
+	}
 }

@@ -176,6 +176,23 @@ if [ "$RUNTIME" = docker ]; then
     fi
 fi
 
+# ------------------------------------------------- Çekirdek modülü (netem)
+step "Çekirdek modülü (sch_netem: link bozma)"
+MODULES_CONF=/etc/modules-load.d/netlab.conf
+if [ "$DRY" = 1 ]; then
+    info "[dry-run] sch_netem $MODULES_CONF dosyasına yazılacak ve modprobe sch_netem çalıştırılacaktı"
+else
+    if ! grep -qxs sch_netem "$MODULES_CONF"; then
+        install -d -m 0755 "$(dirname "$MODULES_CONF")"
+        echo sch_netem >>"$MODULES_CONF"
+    fi
+    if modprobe sch_netem 2>/dev/null; then
+        ok "sch_netem yüklü (açılışta otomatik yüklenir)"
+    else
+        warn "sch_netem yüklenemedi: link bozma (gecikme/kayıp) çalışmaz. Ubuntu'da: sudo apt install linux-modules-extra-$(uname -r)"
+    fi
+fi
+
 # ------------------------------------------------------------- 4. Derleme
 step "NetLab derleniyor"
 GO=go

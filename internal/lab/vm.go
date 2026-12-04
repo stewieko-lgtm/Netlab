@@ -348,71 +348,18 @@ func (m *Manager) bindLinkVMs(ctx context.Context, e *entry, nodes map[string]*m
 	return nil
 }
 
-// watchVMs deploy bitince booting durumdaki vm'ler için arka planda hazır
-// olmayı bekler. Runtime ReadyWaiter değilse vm'ler hemen running olur.
+// watchVMs deploy bitince booting durumdaki vm'ler için düğüm bazlı izleyiciler
+// başlatır (NodeAction ile aynı yol: watchNodeVM). Runtime ReadyWaiter değilse
+// vm'ler hemen running olur.
 func (m *Manager) watchVMs(e *entry, topo *model.Topology) {
-	var ids []string
+	var vms []model.Node
 	for _, n := range topo.Nodes {
 		if n.Kind == model.KindVM {
-			ids = append(ids, n.ID)
+			vms = append(vms, n)
 		}
 	}
-	if len(ids) == 0 {
-		return
+	sort.Slice(vms, func(i, j int) bool { return vms[i].ID < vms[j].ID })
+	for _, n := range vms {
+		m.watchNodeVM(e, n)
 	}
-	sort.Strings(ids)
-	w, ok := m.rt.(rt.ReadyWaiter)
-	if !ok {
-		for _, id := range ids {
-			m.setNode(e, id, func(s *NodeState) { s.Status = StatusRunning })
-		}
-		return
-	}
-	timeout := m.readyTimeout
-	if timeout <= 0 {
-		timeout = vmReadyTimeout
-	}
-	wctx, cancel := context.WithCancel(context.Background())
-	m.mu.Lock()
-	e.watchCancel = cancel
-	handles := map[string]rt.Handle{}
-	for _, id := range ids {
-		handles[id] = e.state.Nodes[id].Handle
-	}
-	m.mu.Unlock()
-	for _, id := range ids {
-		e.watchWG.Add(1)
-		go func() {
-			defer e.watchWG.Done()
-			tctx, tcancel := context.WithTimeout(wctx, timeout)
-			defer tcancel()
-			err := w.WaitReady(tctx, handles[id])
-			if wctx.Err() != nil {
-				return // lab yıkılıyor; durum yazılmaz
-			}
-			switch {
-			case err == nil || errors.Is(err, rt.ErrUnsupported):
-				m.setNode(e, id, func(s *NodeState) { s.Status = StatusRunning })
-			case tctx.Err() != nil: // zaman aşımı: çalışıyor sayılır, uyarı verilir
-				msg := fmt.Sprintf("vm %s %s içinde hazır olmadı; çalışıyor kabul edildi", id, timeout)
-				m.warn(e, "%s", msg)
-				m.setNode(e, id, func(s *NodeState) { s.Status = StatusRunning; s.Warning = msg })
-			default:
-				m.warn(e, "vm %s hazır olma beklemesi başarısız: %v", id, err)
-				m.setNode(e, id, func(s *NodeState) { s.Status = StatusError; s.Error = err.Error() })
-			}
-		}()
-	}
-}
-
-// stopWatchers vm izleyicilerini iptal eder ve bitmelerini bekler.
-func (m *Manager) stopWatchers(e *entry) {
-	m.mu.Lock()
-	c := e.watchCancel
-	e.watchCancel = nil
-	m.mu.Unlock()
-	if c != nil {
-		c()
-	}
-	e.watchWG.Wait()
 }

@@ -117,6 +117,11 @@ func (p *Plumber) SetLinkUp(ns, ifname string, up bool) error {
 	return p.rec("SetLinkUp", ns, ifname, state)
 }
 
+// DeleteLink çağrıyı "DeleteLink" olarak kaydeder; argümanlar ns, ifname.
+func (p *Plumber) DeleteLink(ns, ifname string) error {
+	return p.rec("DeleteLink", ns, ifname)
+}
+
 type closer struct {
 	p      *Plumber
 	bridge string

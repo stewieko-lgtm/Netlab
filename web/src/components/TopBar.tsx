@@ -3,6 +3,8 @@ import { useUi } from '../store/ui'
 import type { Status } from '../api/types'
 import { saveLab, startLab, stopLab } from '../actions'
 import { Logo } from './Login'
+import { ExportImageButton } from './topbar/ExportImageButton'
+import { ResourceIndicator } from './topbar/ResourceIndicator'
 
 const STATUS_LABEL: Record<Status, string> = {
   pending: 'Bekliyor',
@@ -65,7 +67,9 @@ export function TopBar({ onBack, onLogout }: { onBack: () => void; onLogout: () 
         {dirty ? '● Kaydedilmemiş değişiklik' : meta ? '✓ Kaydedildi' : ''}
       </span>
       <div className="spacer" />
+      <ResourceIndicator labId={meta?.id} />
       <StatusPill status={status} />
+      <ExportImageButton labName={meta?.name} />
       <button type="button" className="btn" onClick={() => void saveLab()} disabled={saving || !dirty} aria-label="Kaydet" title="Kaydet (Ctrl+S)">
         {saving ? 'Kaydediliyor…' : 'Kaydet'}
       </button>

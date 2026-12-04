@@ -3,6 +3,7 @@ package lab
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -88,8 +89,11 @@ func TestDeployStoresTopoAndNamer(t *testing.T) {
 	e := m.entry("lab1")
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if e.topo != topo || e.namer == nil {
-		t.Errorf("entry topo/namer saklanmadı: %v %v", e.topo, e.namer)
+	if e.topo == nil || e.topo == topo || e.namer == nil {
+		t.Errorf("entry topo (derin kopya)/namer saklanmadı: %v %v", e.topo, e.namer)
+	}
+	if e.topo.ID != topo.ID || len(e.topo.Nodes) != len(topo.Nodes) || len(e.topo.Links) != len(topo.Links) {
+		t.Errorf("kopya özgün topolojiye eşit değil")
 	}
 }
 
@@ -136,4 +140,78 @@ func TestTopoNamerClearedAfterDestroyAndFailedDeploy(t *testing.T) {
 	if e2.topo != nil || e2.namer != nil {
 		t.Errorf("başarısız deploy sonrası topo/namer nil olmalı: %v %v", e2.topo, e2.namer)
 	}
+}
+
+func TestStartNodeCollectsRuntimeWarnings(t *testing.T) {
+	m, r, _ := newMgr("eth0")
+	ctx := context.Background()
+	r.AddWarning("lab1", "pc1", "konteyner yeniden oluşturuldu")
+	if err := m.Deploy(ctx, pcRouterPC("lab1")); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := m.State("lab1")
+	found := false
+	for _, w := range st.Warnings {
+		if strings.Contains(w, "pc1") && strings.Contains(w, "konteyner yeniden oluşturuldu") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("runtime uyarısı lab uyarılarına eklenmedi: %v", st.Warnings)
+	}
+}
+
+// Start hata verse de runtime uyarıları alınır ve lab uyarısına eklenir.
+func TestStartFailureDrainsWarnings(t *testing.T) {
+	m, r, _ := newMgr("eth0")
+	r.SetFail("Start:r1", errors.New("boom"))
+	r.AddWarning("lab1", "r1", "uyari-x")
+	if err := m.Deploy(context.Background(), pcRouterPC("lab1")); err == nil {
+		t.Fatal("hata bekleniyordu")
+	}
+	if w := r.TakeWarnings("lab1", "r1"); len(w) != 0 {
+		t.Errorf("uyarılar birikti: %v", w)
+	}
+	st, _ := m.State("lab1")
+	if !strings.Contains(strings.Join(st.Warnings, "|"), "uyari-x") {
+		t.Errorf("lab uyarıları: %v", st.Warnings)
+	}
+}
+
+func TestResetNodeOnRunningLab(t *testing.T) {
+	pr := &persistRT{Runtime: fake.New()}
+	m := New(pr, fakeplumb.New(), "eth0")
+	ctx := context.Background()
+	if err := m.Deploy(ctx, pcRouterPC("lab1")); err != nil {
+		t.Fatal(err)
+	}
+	// Çalışan düğüm: meşgul.
+	if err := m.ResetNode(ctx, "lab1", "pc1"); !errors.Is(err, rt.ErrBusy) {
+		t.Fatalf("çalışan düğüm: %v", err)
+	}
+	if _, rej, err := m.NodeAction(ctx, "lab1", ActionStop, []string{"pc1"}); err != nil || len(rej) != 0 {
+		t.Fatalf("stop: %v %v", rej, err)
+	}
+	m.waitNodeOps("lab1")
+	if err := m.ResetNode(ctx, "lab1", "pc1"); err != nil {
+		t.Fatalf("durmuş düğüm sıfırlanmalı: %v", err)
+	}
+	// Başka çalışan düğüm hâlâ meşgul; lab düzeyi PurgeLab de.
+	if err := m.ResetNode(ctx, "lab1", "pc2"); !errors.Is(err, rt.ErrBusy) {
+		t.Fatalf("pc2: %v", err)
+	}
+	if err := m.PurgeLab(ctx, "lab1"); !errors.Is(err, rt.ErrBusy) {
+		t.Fatalf("PurgeLab: %v", err)
+	}
+	// İşlemi süren (busy) düğüm reddedilir.
+	m.mu.Lock()
+	e := m.labs["lab1"]
+	e.busy = map[string]bool{"pc1": true}
+	m.mu.Unlock()
+	if err := m.ResetNode(ctx, "lab1", "pc1"); !errors.Is(err, rt.ErrBusy) {
+		t.Fatalf("busy düğüm: %v", err)
+	}
+	m.mu.Lock()
+	delete(e.busy, "pc1")
+	m.mu.Unlock()
 }

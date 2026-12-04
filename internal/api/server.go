@@ -39,7 +39,9 @@ type Options struct {
 	Store   *store.Store
 	Manager *lab.Manager
 	Tracer  TraceSource
-	Runtime rt.Runtime
+	// Captures paket yakalama servisidir (nil ise yakalama uçları 501 döner).
+	Captures CaptureService
+	Runtime  rt.Runtime
 	// PasswordHash bcrypt karmasıdır; SessionSecret çerez imza anahtarıdır.
 	PasswordHash  string
 	SessionSecret []byte
@@ -70,6 +72,9 @@ type Server struct {
 
 	locks keyedMutex
 	login *rateLimiter
+
+	// sys /api/system için tutulan durumdur (sıfır değeri kullanıma hazır).
+	sys sysState
 
 	baseCtx    context.Context
 	baseCancel context.CancelFunc

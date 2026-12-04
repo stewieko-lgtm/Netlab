@@ -55,9 +55,14 @@ var (
 )
 
 // InUseError imaj laboratuvarlarda kullanıldığında Delete'ten döner.
-type InUseError struct{ Labs []string }
+// Labs imajı düğümlerinde kullanan lab adlarıdır; Disks imajı backing olarak
+// kullanan kalıcı diskleri ("lab/düğüm") listeler.
+type InUseError struct{ Labs, Disks []string }
 
 func (e *InUseError) Error() string {
+	if len(e.Labs) == 0 && len(e.Disks) > 0 {
+		return "imaj kalıcı disklerde kullanımda: " + strings.Join(e.Disks, ", ")
+	}
 	return "imaj kullanımda: " + strings.Join(e.Labs, ", ")
 }
 
@@ -74,6 +79,9 @@ type Library struct {
 	MaxImageBytes int64
 	// MaxPending eşzamanlı açık (tamamlanmamış) yükleme sayısıdır (0 ⇒ 8).
 	MaxPending int
+	// DiskInUse (nil olabilir) verilen imaj dosyasını backing olarak kullanan
+	// kalıcı diskleri ("lab/düğüm") döner; doluysa Delete *InUseError döner.
+	DiskInUse func(imagePath string) []string
 
 	mu     sync.Mutex
 	newMu  sync.Mutex // NewUpload'ta sayım+oluşturma atomikliği
@@ -349,6 +357,11 @@ func (l *Library) Delete(id string, inUse func(id string) []string) error {
 	if inUse != nil {
 		if labs := inUse(id); len(labs) > 0 {
 			return &InUseError{Labs: labs}
+		}
+	}
+	if l.DiskInUse != nil && img.File != "" {
+		if disks := l.DiskInUse(filepath.Join(l.imgDir(id), img.File)); len(disks) > 0 {
+			return &InUseError{Disks: disks}
 		}
 	}
 	l.mu.Lock()
