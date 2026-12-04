@@ -72,6 +72,32 @@ FORWARD satırı ✓ olmalıdır.
 Aşama 2 (VM imajları) için gerekliyse BIOS'ta VT-x'i açın ve Windows'ta Hyper-V/Bellek bütünlüğünü kapatın:
 [VMware hazırlığı, bölüm 3](vmware-hazirlik.md#3-sanallaştırmayı-açın-aşama-2-için-şimdilik-isteğe-bağlı).
 
+## VM cihazlar
+
+**KVM yok / nested kapalı.** `sudo netlab doctor` "/dev/kvm yok" ya da "KVM nested kapalı" uyarısı veriyorsa
+sunucuda iç içe sanallaştırmayı açın (VMware: Processors → Virtualize Intel VT-x/EPT; Proxmox: CPU türü `host`;
+KVM: `nested=1`). Ayrıntı: [vm-imajlari.md](vm-imajlari.md#3-sunucu-gereksinimleri). KVM'siz çalışırken
+vJunos/vSRX gibi şablonlar başlamaz; küçük imajlar (Linux, CHR) yavaş da olsa TCG ile açılır.
+
+**VM "Açılıyor…"da kalıyor.** Çoğu imaj ilk açılışta uzun sürer (vJunos 5-10 dk, ISE/Space 30+ dk; KVM'siz çok daha
+fazla). Düğüme çift tıklayıp **seri konsolu** açın ve çıktıyı izleyin. Giriş istemi (`login:`) hiç gelmiyorsa imajın
+seri konsol desteği yoktur (VNC konsolunu deneyin) ya da imaj bozuktur. 15 dk içinde giriş istemi görülmezse NetLab uyarı verip VM'i "çalışıyor" kabul eder; ayrıntı için
+`sudo journalctl -u netlab -n 100 --no-pager` bakın.
+
+**Disk dolu (yükleme 507).** İmaj yüklemesi "Insufficient Storage" (507) ile reddedildiyse `/var/lib/netlab`
+bulunan diskte yer kalmamıştır (`df -h /var/lib/netlab`). Kullanılmayan imajları İmajlar sayfasından silin veya
+diski büyütün; yarım kalan yüklemeler zaman aşımıyla kendiliğinden temizlenir. Çalışan VM'lerin qcow2 katmanları da
+yer tutar.
+
+**RAM yetersiz hatası.** Deploy "yetersiz bellek" hatası verirse toplam VM RAM'i boş belleğin %90'ını aşıyordur.
+Düğüm RAM'ini Inspector'dan düşürün, başka lab'ları durdurun ya da sunucu RAM'ini artırın (`free -m`).
+
+**Web arayüzü açılmıyor.** (1) VM tamamen açıldı mı (durum Çalışıyor)? (2) Inspector'da yönetim IP'si göründü mü?
+Cihazın web servisi açılış sonrası bir süre daha gecikebilir. (3) Sunucuda UFW varsa proxy portlarını açın:
+`sudo ufw allow from <yerel-ağ>/24 to any port 40000:40099 proto tcp`. (4) Tarayıcı sertifika uyarısını kabul edin;
+adres `https://` ise cihazın kendinden imzalı sertifikası normaldir. (5) Düğümün şablonunda web portu yoksa düğme
+görünmez (IOSv, genel Linux vb.).
+
 ## Lab başlamıyor
 
 - "imajı bulunamadı": `sudo ./images/build.sh`.

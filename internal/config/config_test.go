@@ -50,3 +50,77 @@ func TestLoadFillsDefaultsAndRejectsBadRuntime(t *testing.T) {
 		t.Error("bozuk JSON kabul edildi")
 	}
 }
+
+func TestVMDefaultsOldConfig(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.json")
+	if err := os.WriteFile(p, []byte(`{"listen":"0.0.0.0:8080","dataDir":"/d","runtime":"docker"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.VM.QemuBinary != "qemu-system-x86_64" || c.VM.QemuImg != "qemu-img" || c.VM.MaxUploadGB != 64 {
+		t.Errorf("varsayılanlar: %+v", c.VM)
+	}
+	if !c.VM.TCGAllowed() || !c.VM.RAMCheckEnabled() {
+		t.Error("TCG ve RAM kontrolü varsayılan açık olmalı")
+	}
+	if c.ImagesDir() != "/d/images" || c.VMsDir() != "/d/vms" {
+		t.Errorf("dizinler: %s %s", c.ImagesDir(), c.VMsDir())
+	}
+	lo, hi, err := c.VM.WebPortRange()
+	if err != nil || lo != 40000 || hi != 40099 {
+		t.Errorf("port aralığı: %d %d %v", lo, hi, err)
+	}
+	pf, err := c.VM.MgmtPrefix()
+	if err != nil || pf.String() != "172.30.0.0/16" {
+		t.Errorf("mgmt: %v %v", pf, err)
+	}
+	if c.VM.WebBind != "0.0.0.0" {
+		t.Errorf("webBind varsayılanı: %q", c.VM.WebBind)
+	}
+	f := false
+	v := VMConfig{AllowTCG: &f, RAMCheck: &f}
+	if v.TCGAllowed() || v.RAMCheckEnabled() {
+		t.Error("açıkça false verilmiş")
+	}
+}
+
+func TestVMValidate(t *testing.T) {
+	cases := []struct {
+		name string
+		vm   VMConfig
+		ok   bool
+	}{
+		{"varsayılan", VMConfig{}, true},
+		{"/24", VMConfig{MgmtPool: "192.168.50.0/24"}, true},
+		{"/25 küçük", VMConfig{MgmtPool: "172.30.0.0/25"}, false},
+		{"/7 büyük", VMConfig{MgmtPool: "10.0.0.0/7"}, false},
+		{"ipv6", VMConfig{MgmtPool: "fd00::/16"}, false},
+		{"çöp", VMConfig{MgmtPool: "abc"}, false},
+		{"internet köprüsüyle çakışır", VMConfig{MgmtPool: "10.255.0.0/24"}, false},
+		{"internet köprüsünü kapsar", VMConfig{MgmtPool: "10.0.0.0/8"}, false},
+		{"port düşük", VMConfig{WebPorts: "80-90"}, false},
+		{"port ters", VMConfig{WebPorts: "5000-4000"}, false},
+		{"port büyük", VMConfig{WebPorts: "60000-70000"}, false},
+		{"port geniş", VMConfig{WebPorts: "20000-21001"}, false},
+		{"port biçim", VMConfig{WebPorts: "40000"}, false},
+		{"port sayı değil", VMConfig{WebPorts: "a-b"}, false},
+		{"listen portunu içerir", VMConfig{WebPorts: "8000-8100"}, false},
+		{"port geçerli", VMConfig{WebPorts: "50000-50010"}, true},
+		{"webBind geçerli", VMConfig{WebBind: "127.0.0.1"}, true},
+		{"webBind ipv6", VMConfig{WebBind: "::1"}, true},
+		{"webBind çöp", VMConfig{WebBind: "localhost"}, false},
+		{"negatif yükleme", VMConfig{MaxUploadGB: -1}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := Defaults()
+			c.VM = tc.vm
+			if err := c.Validate(); (err == nil) != tc.ok {
+				t.Errorf("Validate() = %v, ok=%v bekleniyordu", err, tc.ok)
+			}
+		})
+	}
+}

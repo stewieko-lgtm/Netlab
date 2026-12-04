@@ -17,6 +17,7 @@ const (
 	KindRouter   NodeKind = "router"
 	KindSwitch   NodeKind = "switch"
 	KindInternet NodeKind = "internet"
+	KindVM       NodeKind = "vm"
 )
 
 // Interface bir düğümün ağ arayüzüdür. IPv4 boş, "dhcp" veya CIDR olabilir.
@@ -30,7 +31,8 @@ type Node struct {
 	ID         string            `json:"id"`
 	Name       string            `json:"name"`
 	Kind       NodeKind          `json:"kind"`
-	Image      string            `json:"image,omitempty"`
+	Image      string            `json:"image,omitempty"`    // vm'de imaj kimliği; boş = en yeni imaj
+	Template   string            `json:"template,omitempty"` // yalnızca vm: şablon kimliği
 	X          float64           `json:"x"`
 	Y          float64           `json:"y"`
 	Interfaces []Interface       `json:"interfaces"`
@@ -78,6 +80,11 @@ func (t *Topology) Normalize() {
 
 var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,14}$`)
 
+var templateRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+
+// ValidTemplateID VM şablon kimliği kuralına uyup uymadığını söyler (1-32 karakter).
+func ValidTemplateID(s string) bool { return templateRe.MatchString(s) }
+
 // ValidID kimlik/ad kuralına (Linux arayüz adı sınırı) uyup uymadığını söyler.
 func ValidID(s string) bool { return idRe.MatchString(s) }
 
@@ -94,6 +101,8 @@ func DefaultInterfaces(kind NodeKind) []Interface {
 		prefix, from, n = "p", 1, 16
 	case KindInternet:
 		return []Interface{{Name: "nat0"}}
+	case KindVM:
+		return nil // arayüzler şablondan gelir
 	default:
 		return nil
 	}
@@ -106,7 +115,7 @@ func DefaultInterfaces(kind NodeKind) []Interface {
 
 func validKind(k NodeKind) bool {
 	switch k {
-	case KindPC, KindRouter, KindSwitch, KindInternet:
+	case KindPC, KindRouter, KindSwitch, KindInternet, KindVM:
 		return true
 	}
 	return false
@@ -145,6 +154,13 @@ func (t *Topology) Validate() error {
 		if !validKind(n.Kind) {
 			add("düğüm %q: bilinmeyen tür %q", n.ID, n.Kind)
 		}
+		if n.Kind == KindVM {
+			if n.Template == "" {
+				add("düğüm %q (vm): şablon boş olamaz", n.ID)
+			} else if !ValidTemplateID(n.Template) {
+				add("düğüm %q (vm): şablon kimliği %q geçersiz: küçük harf, rakam ve '-' içeren 1-32 karakter olmalı", n.ID, n.Template)
+			}
+		}
 		set := map[string]bool{}
 		for _, ifc := range n.Interfaces {
 			if !ValidID(ifc.Name) {
@@ -154,7 +170,7 @@ func (t *Topology) Validate() error {
 				add("düğüm %q: arayüz %q birden fazla tanımlı", n.ID, ifc.Name)
 			}
 			set[ifc.Name] = true
-			if ifc.IPv4 != "" && (n.Kind == KindSwitch || n.Kind == KindInternet) {
+			if ifc.IPv4 != "" && (n.Kind == KindSwitch || n.Kind == KindInternet || n.Kind == KindVM) {
 				add("düğüm %q (%s): arayüz %q üzerinde IPv4 tanımlanamaz", n.ID, n.Kind, ifc.Name)
 			} else if ifc.IPv4 != "" && ifc.IPv4 != "dhcp" {
 				if _, err := netip.ParsePrefix(ifc.IPv4); err != nil || !netip.MustParsePrefix(ifc.IPv4).Addr().Is4() {

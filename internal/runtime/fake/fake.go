@@ -6,9 +6,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"sort"
 	"sync"
+	"time"
 
+	"github.com/stewieko-lgtm/netlab/internal/model"
 	rt "github.com/stewieko-lgtm/netlab/internal/runtime"
 )
 
@@ -46,6 +49,36 @@ type Runtime struct {
 	mu    sync.Mutex
 	nodes map[string]*node // anahtar: Handle.ID
 	calls []Call
+
+	name       string
+	vm         bool // vm türü kabul edilir
+	readyDelay time.Duration
+	readyErr   error
+	binds      map[string][]string // Handle.ID -> bağlanan arayüzler
+	vncPeers   []net.Conn
+}
+
+// Option New için seçenektir.
+type Option func(*Runtime)
+
+// WithName Name() değerini değiştirir (varsayılan "fake").
+func WithName(n string) Option { return func(r *Runtime) { r.name = n } }
+
+// WithKinds kabul edilen ek türleri belirler; model.KindVM verilirse vm
+// düğümleri (VM spec doğrulanarak) kabul edilir. pc/router her zaman kabul edilir.
+func WithKinds(kinds ...model.NodeKind) Option {
+	return func(r *Runtime) {
+		for _, k := range kinds {
+			if k == model.KindVM {
+				r.vm = true
+			}
+		}
+	}
+}
+
+// WithReady WaitReady için gecikme ve hata ayarlar.
+func WithReady(delay time.Duration, err error) Option {
+	return func(r *Runtime) { r.readyDelay, r.readyErr = delay, err }
 }
 
 type node struct {
@@ -55,11 +88,22 @@ type node struct {
 }
 
 // New boş bir sahte runtime döner.
-func New() *Runtime { return &Runtime{nodes: map[string]*node{}} }
+func New(opts ...Option) *Runtime {
+	r := &Runtime{nodes: map[string]*node{}, name: "fake", binds: map[string][]string{}}
+	for _, o := range opts {
+		o(r)
+	}
+	return r
+}
 
-var _ rt.Runtime = (*Runtime)(nil)
+var (
+	_ rt.Runtime         = (*Runtime)(nil)
+	_ rt.InterfaceBinder = (*Runtime)(nil)
+	_ rt.ReadyWaiter     = (*Runtime)(nil)
+	_ rt.VNCDialer       = (*Runtime)(nil)
+)
 
-func (r *Runtime) Name() string { return "fake" }
+func (r *Runtime) Name() string { return r.name }
 
 // begin çağrıyı kaydeder ve enjekte edilmiş hatayı döner. r.mu kilitli dönülür.
 func (r *Runtime) begin(c Call) error {
@@ -83,7 +127,11 @@ func (r *Runtime) Create(ctx context.Context, spec rt.NodeSpec) (rt.Handle, erro
 	if err != nil {
 		return rt.Handle{}, err
 	}
-	if err := rt.ValidateSpec(spec); err != nil {
+	validate := rt.ValidateSpec
+	if r.vm {
+		validate = rt.ValidateSpecVM
+	}
+	if err := validate(spec); err != nil {
 		return rt.Handle{}, err
 	}
 	if _, ok := r.nodes[h.ID]; ok {
@@ -204,6 +252,77 @@ func (r *Runtime) ListAll(ctx context.Context) ([]rt.Handle, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
+}
+
+// BindInterface çağrıyı kaydeder; düğüm yoksa ErrNotFound döner.
+func (r *Runtime) BindInterface(ctx context.Context, h rt.Handle, ifName string) error {
+	err := r.begin(Call{Method: "BindInterface", Handle: h, Cmd: []string{ifName}})
+	defer r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if _, ok := r.nodes[h.ID]; !ok {
+		return rt.ErrNotFound
+	}
+	r.binds[h.ID] = append(r.binds[h.ID], ifName)
+	return nil
+}
+
+// Binds h için BindInterface ile bağlanan arayüz adlarını sırayla döner.
+func (r *Runtime) Binds(h rt.Handle) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.binds[h.ID]...)
+}
+
+// WaitReady WithReady ile ayarlanan gecikmeyi bekler, sonra ayarlı hatayı döner.
+func (r *Runtime) WaitReady(ctx context.Context, h rt.Handle) error {
+	err := r.begin(Call{Method: "WaitReady", Handle: h})
+	_, ok := r.nodes[h.ID]
+	d, rerr := r.readyDelay, r.readyErr
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return rt.ErrNotFound
+	}
+	if d > 0 {
+		select {
+		case <-time.After(d):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return rerr
+}
+
+// DialVNC net.Pipe'ın bir ucunu döner; diğer ucu Calls'tan değil VNCPeer ile alınır.
+func (r *Runtime) DialVNC(ctx context.Context, h rt.Handle) (net.Conn, error) {
+	err := r.begin(Call{Method: "DialVNC", Handle: h})
+	_, ok := r.nodes[h.ID]
+	r.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, rt.ErrNotFound
+	}
+	a, b := net.Pipe()
+	r.mu.Lock()
+	r.vncPeers = append(r.vncPeers, b)
+	r.mu.Unlock()
+	return a, nil
+}
+
+// VNCPeer son DialVNC çağrısının karşı ucunu döner (yoksa nil).
+func (r *Runtime) VNCPeer() net.Conn {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.vncPeers) == 0 {
+		return nil
+	}
+	return r.vncPeers[len(r.vncPeers)-1]
 }
 
 // SetExecFunc ExecFunc'ı eşzamanlılık güvenli biçimde değiştirir.

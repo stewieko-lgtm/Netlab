@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { freeInterfaces } from '../model/rules'
+import { findVmType, ifaceLabel } from '../model/vm'
 import { useEditor } from '../store/editor'
 import { Modal } from './Modal'
 
@@ -15,6 +16,8 @@ export function ConnectDialog({ source, target, onClose }: Props) {
   const addLink = useEditor((s) => s.addLink)
   const a = nodes.find((n) => n.id === source)
   const b = nodes.find((n) => n.id === target)
+  const deviceTypes = useEditor((s) => s.deviceTypes)
+  const labelsOf = (n: typeof a) => (n?.data.kind === 'vm' ? findVmType(deviceTypes, n.data.template)?.interfaceLabels : undefined)
   const freeA = useMemo(() => (a ? freeInterfaces(a, edges) : []), [a, edges])
   const freeB = useMemo(() => (b ? freeInterfaces(b, edges) : []), [b, edges])
   const [ifA, setIfA] = useState(freeA[0] ?? '')
@@ -30,7 +33,7 @@ export function ConnectDialog({ source, target, onClose }: Props) {
     else onClose()
   }
 
-  const field = (label: string, name: string, free: string[], value: string, set: (v: string) => void) => (
+  const field = (label: string, name: string, free: string[], value: string, set: (v: string) => void, labels?: Record<string, string>) => (
     <label className="field">
       <span className="field-label">{label}</span>
       {free.length === 0 ? (
@@ -39,7 +42,7 @@ export function ConnectDialog({ source, target, onClose }: Props) {
         <select value={value} onChange={(e) => set(e.target.value)} aria-label={`${name} arayüzü`}>
           {free.map((f) => (
             <option key={f} value={f}>
-              {f}
+              {ifaceLabel(labels, f)}
             </option>
           ))}
         </select>
@@ -51,11 +54,11 @@ export function ConnectDialog({ source, target, onClose }: Props) {
     <Modal title="Kablo bağla" onClose={onClose}>
       <p className="muted">Her iki uç için boşta olan bir arayüz seçin.</p>
       <div className="connect-grid">
-        {field(`${a.data.name} (A ucu)`, a.data.name, freeA, ifA, setIfA)}
+        {field(`${a.data.name} (A ucu)`, a.data.name, freeA, ifA, setIfA, labelsOf(a))}
         <span className="connect-arrow" aria-hidden="true">
           ↔
         </span>
-        {field(`${b.data.name} (B ucu)`, b.data.name, freeB, ifB, setIfB)}
+        {field(`${b.data.name} (B ucu)`, b.data.name, freeB, ifB, setIfB, labelsOf(b))}
       </div>
       {error && (
         <p className="field-error" role="alert">

@@ -9,8 +9,7 @@ set -euo pipefail
 main() {
     here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     repo="$(dirname "$here")"
-    # shellcheck source=deploy/lib.sh
-    # shellcheck disable=SC1091
+    # shellcheck source=lib.sh
     . "$here/lib.sh"
 
     DRY=0

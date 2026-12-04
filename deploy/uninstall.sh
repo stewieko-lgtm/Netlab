@@ -6,8 +6,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=deploy/lib.sh
-# shellcheck disable=SC1091
+# shellcheck source=lib.sh
 . "$here/lib.sh"
 
 DRY=0

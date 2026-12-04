@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, setUnauthorizedHandler } from './api/client'
 import { Editor } from './components/Editor'
 import { LabList } from './components/LabList'
+import { ImagesPage } from './components/ImagesPage'
 import { Login } from './components/Login'
 import { useEditor } from './store/editor'
 import { useUi } from './store/ui'
@@ -12,6 +13,20 @@ type Auth = 'loading' | 'login' | 'app'
 export function parseHash(h: string): string | null {
   const m = /^#\/lab\/([a-z0-9][a-z0-9-]{0,14})$/.exec(h)
   return m ? (m[1] ?? null) : null
+}
+
+export function isImagesHash(h: string): boolean {
+  return h === '#/images'
+}
+
+function useHashImages(): boolean {
+  const [on, setOn] = useState(() => isImagesHash(location.hash))
+  useEffect(() => {
+    const h = () => setOn(isImagesHash(location.hash))
+    window.addEventListener('hashchange', h)
+    return () => window.removeEventListener('hashchange', h)
+  }, [])
+  return on
 }
 
 function useHashLab(): [string | null, (id: string | null) => void] {
@@ -30,6 +45,7 @@ function useHashLab(): [string | null, (id: string | null) => void] {
 export function App() {
   const [auth, setAuth] = useState<Auth>('loading')
   const [labId, go] = useHashLab()
+  const imagesPage = useHashImages()
 
   useEffect(() => {
     setUnauthorizedHandler(() => setAuth('login'))
@@ -71,6 +87,7 @@ export function App() {
   if (auth === 'loading') return <div className="center-note">Yükleniyor…</div>
   if (auth === 'login') return <Login onSuccess={() => setAuth('app')} />
   if (labId) return <Editor key={labId} labId={labId} onBack={back} onLogout={logout} />
+  if (imagesPage) return <ImagesPage onBack={() => go(null)} onLogout={logout} />
   return (
     <>
       <LabList onOpen={(id) => go(id)} onLogout={logout} />

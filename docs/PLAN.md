@@ -5,9 +5,9 @@ tarayıcıdan kullanılan ağ emülatörü. MVP: konteyner cihazlar, İnternet b
 kaydet/aç ve ping/traceroute paketlerinin canlı animasyonu.
 
 ## Teknoloji kararları
-- **Backend: Go** — docker client, vishvananda/netlink + netns, gopacket/afpacket, tusd tek dilde; tek statik binary.
+- **Backend: Go** — docker client, vishvananda/netlink + netns, gopacket/afpacket tek dilde; tek statik binary.
 - **Ön yüz: React + Vite + TypeScript + React Flow** — build çıktısı `go:embed` ile binary'ye gömülür.
-- **Konsol: xterm.js + WebSocket** (konteyner: pty; ileride QEMU telnet).
+- **Konsol: xterm.js + WebSocket** (konteyner: pty; VM: seri konsol; VNC için noVNC).
 - **Kalıcılık:** topoloji başına JSON (`/var/lib/netlab/labs/*.json`).
 - **Ağ:** p2p linkler veth, çok uçlu segmentler Linux bridge; İnternet: `br-inet` + nftables masquerade + dnsmasq.
   WiFi L2 köprülenemez → NAT şart.
@@ -28,7 +28,7 @@ internal/api/        REST + WS, gömülü web
 web/                 React uygulaması
 images/              Dockerfile: alpine-pc, frr-router
 deploy/              install.sh, netlab.service
-docs/                vmware-hazirlik.md, kullanim.md
+docs/                vmware-hazirlik.md, kullanim.md, vm-imajlari.md, sorun-giderme.md
 test/integration/    root + netns testleri (-tags integration)
 ```
 
@@ -54,12 +54,17 @@ test/integration/    root + netns testleri (-tags integration)
 10. **Kurulum + doküman** — idempotent install.sh (paketler, binary, imaj derleme, systemd, uplink tespiti,
     parola, `netlab doctor`), docs/vmware-hazirlik.md. Test: shellcheck, `--dry-run`.
 
-## Aşama 2
-tusd + Uppy sürükle-bırak imaj yükleme, `qemu-img info` tanıma, imaj kütüphanesi; qemu runtime (tap, seri konsol);
-vIOS/CSR/CHR şablonları; tap üzerinde trace.
+## Aşama 2 — tamamlandı (kullanıcı VM'inde doğrulanacak: gerçek üretici imajları, KVM'li açılış süreleri, web arayüzü proxy'si)
+Kendi parçalı/devam ettirilebilir yükleme protokolü (16 MB parça, offset sorgu; SHA-256, qemu-img info, ISO tanıma,
+OVA→qcow2; backing-file'lı imaj reddi), imaj kütüphanesi. Gömülü şablon kataloğu (Juniper vJunos-switch/router, vSRX,
+Junos Space; Cisco ISE, IOSv, IOSvL2, C8000v; MikroTik CHR; FortiGate; genel Linux); imajsız şablon palette pasif.
+Yeni tür vm; router runtime (docker/netns + qemurt): düğüm başına netns, qcow2 overlay, tap↔arayüz tc mirred, seri
+konsol (fan-out), VNC/noVNC, KVM yoksa TCG. Lab başına otomatik yönetim ağı (NAT + DHCP rezervasyonu), web arayüzü
+için LAN'a sınırlı TCP proxy. Deploy öncesi RAM kontrolü, booting durumu. doctor/install.sh: qemu, /dev/kvm, nested,
+boş alan. Ayrıntı: [vm-imajlari.md](vm-imajlari.md).
 
 ## Aşama 3
-IOL, VNC/noVNC, çoklu lab ve kota, temalar, şekil/not, PNG dışa aktarma, lab zip içe/dışa aktarma.
+IOL, çoklu lab ve kota, temalar, şekil/not, PNG dışa aktarma, lab zip içe/dışa aktarma.
 
 ## Bitti ölçütü (MVP)
 Burada: `go test ./...`, `go test -tags integration ./test/...`, `npm run build`, Vitest, shellcheck geçer.

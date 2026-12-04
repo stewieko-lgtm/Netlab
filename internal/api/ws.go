@@ -244,13 +244,17 @@ func (s *Server) handleWSConsole(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Lab çalışmıyor ya da düğüm bulunamadı.")
 		return
 	}
-	if ns.Status != lab.StatusRunning || ns.Handle.ID == "" ||
-		(ns.Kind != model.KindPC && ns.Kind != model.KindRouter) {
-		writeError(w, http.StatusConflict, "Bu düğümün konsolu şu anda açılamaz (çalışan bir pc/router olmalı).")
+	isVM := ns.Kind == model.KindVM
+	statusOK := ns.Status == lab.StatusRunning || (isVM && ns.Status == lab.StatusBooting)
+	if !statusOK || ns.Handle.ID == "" ||
+		(ns.Kind != model.KindPC && ns.Kind != model.KindRouter && !isVM) {
+		writeError(w, http.StatusConflict, "Bu düğümün konsolu şu anda açılamaz (çalışan bir pc/router/vm olmalı).")
 		return
 	}
 	var node *model.Node
-	if t, err := s.o.Store.Load(labID); err == nil {
+	if isVM {
+		// vm: seri konsol runtime tarafından bağlanır; komut yok sayılır.
+	} else if t, err := s.o.Store.Load(labID); err == nil {
 		for i := range t.Nodes {
 			if t.Nodes[i].ID == nodeID {
 				node = &t.Nodes[i]
@@ -263,7 +267,11 @@ func (s *Server) handleWSConsole(w http.ResponseWriter, r *http.Request) {
 	ctx, done := s.wsContext(r)
 	defer done()
 
-	pty, err := s.o.Runtime.AttachPTY(ctx, ns.Handle, shellCommand(node))
+	var cmd []string
+	if !isVM {
+		cmd = shellCommand(node)
+	}
+	pty, err := s.o.Runtime.AttachPTY(ctx, ns.Handle, cmd)
 	if err != nil {
 		s.log.Error("konsol açılamadı", "lab", labID, "node", nodeID, "err", err)
 		writeError(w, http.StatusInternalServerError, "Konsol açılamadı; ayrıntı sunucu günlüğündedir.")

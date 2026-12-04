@@ -7,6 +7,7 @@ import { Logo } from './Login'
 const STATUS_LABEL: Record<Status, string> = {
   pending: 'Bekliyor',
   deploying: 'Kuruluyor…',
+  booting: 'Açılıyor…',
   running: 'Çalışıyor',
   error: 'Hata',
   stopped: 'Durdu',

@@ -18,6 +18,7 @@ ev laboratuvarında Cisco/GNS3 kurmadan ağ denemek için tasarlandı.
 - İnternet bulutu: NAT + DHCP ile lab'dan gerçek İnternet'e çıkış (WiFi'de bile çalışır)
 - Tarayıcıda konsol (xterm.js): PC'de `bash`, yönlendiricide `vtysh`
 - Paket İzi paneli: ping/traceroute paketleri kablo üzerinde renkli noktalarla canlı akar
+- VM cihazlar: kendi imajlarınızla Juniper vJunos/vSRX, Cisco IOSv/C8000V/ISE, MikroTik CHR, FortiGate ve genel Linux ([ayrıntı](docs/vm-imajlari.md))
 - Lab'ları kaydet / aç; koyu ve açık tema; parola korumalı arayüz
 - Tek binary, Docker dışında bağımlılık yok
 
@@ -57,6 +58,12 @@ Güncelleme: `sudo ./deploy/update.sh` — Kaldırma: `sudo ./deploy/uninstall.s
 
 Ayrıntılar: [Kullanım kılavuzu](docs/kullanim.md).
 
+## VM cihazlar
+
+Konteyner cihazların yanında kendi imajlarınızı (qcow2, iso, ova...) **İmajlar** sayfasından yükleyip gerçek
+VM'ler olarak çalıştırabilirsiniz. NetLab imaj dağıtmaz; imajlar sizin hesabınızla edinilir. KVM (iç içe
+sanallaştırma) önerilir; `sudo netlab doctor` denetler. Ayrıntılar: [VM imajları](docs/vm-imajlari.md).
+
 ## Sistem gereksinimleri
 
 - Önerilen: 2 vCPU, 4 GB RAM, 20 GB disk (Ubuntu 24.04 Server, amd64)
@@ -70,6 +77,6 @@ Ayrıntılar: [Kullanım kılavuzu](docs/kullanim.md).
 
 ## Lisans ve imajlar notu
 
-Cihaz imajları (Alpine + FRR) açık kaynaktır ve kurulumda derlenir. İleride (Aşama 2) kendi sahip olduğunuz
-Cisco vb. üretici imajlarını yükleyebileceksiniz; bu imajlar **size aittir**, NetLab ile dağıtılmaz ve lisans
+Cihaz imajları (Alpine + FRR) açık kaynaktır ve kurulumda derlenir. Kendi sahip olduğunuz
+Cisco, Juniper vb. üretici imajlarını yükleyebilirsiniz; bu imajlar **size aittir**, NetLab ile dağıtılmaz ve lisans
 koşulları sizin sorumluluğunuzdadır.

@@ -6,8 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 )
 
 // DefaultPath varsayılan yapılandırma dosyasının yoludur.
@@ -33,11 +37,97 @@ type Config struct {
 	PasswordHash string `json:"passwordHash"`
 	// SessionSecret oturum çerezlerini imzalayan gizli anahtardır (hex).
 	SessionSecret string `json:"sessionSecret"`
+	// VM QEMU tabanlı sanal makine cihazlarının ayarları (alan yoksa varsayılanlar).
+	VM VMConfig `json:"vm,omitempty"`
+}
+
+// VM varsayılanları.
+const (
+	DefaultQemuBinary  = "qemu-system-x86_64"
+	DefaultQemuImg     = "qemu-img"
+	DefaultMgmtPool    = "172.30.0.0/16"
+	DefaultWebPorts    = "40000-40099"
+	DefaultWebBind     = "0.0.0.0"
+	DefaultMaxUploadGB = 64
+	// internetBridgeNet İnternet bulutunun köprü ağıdır (internal/lab.DefaultInternetSubnet).
+	internetBridgeNet = "10.255.0.0/24"
+)
+
+// VMConfig QEMU/VM desteğinin ayarlarıdır.
+type VMConfig struct {
+	// QemuBinary varsayılan "qemu-system-x86_64".
+	QemuBinary string `json:"qemuBinary,omitempty"`
+	// QemuImg varsayılan "qemu-img".
+	QemuImg string `json:"qemuImg,omitempty"`
+	// AllowTCG nil => true (KVM yoksa yavaş emülasyona izin ver).
+	AllowTCG *bool `json:"allowTcg,omitempty"`
+	// MgmtPool yönetim ağı havuzu; lab başına bir /24 ayrılır (varsayılan 172.30.0.0/16).
+	MgmtPool string `json:"mgmtPool,omitempty"`
+	// WebPorts VM web konsolu için "lo-hi" port aralığı (varsayılan 40000-40099).
+	WebPorts string `json:"webPorts,omitempty"`
+	// WebBind VM web konsolu proxy'sinin dinleme IP'si (varsayılan 0.0.0.0).
+	WebBind string `json:"webBind,omitempty"`
+	// RAMCheck nil => true (deploy öncesi RAM kontrolü).
+	RAMCheck *bool `json:"ramCheck,omitempty"`
+	// MaxUploadGB imaj yükleme üst sınırı (varsayılan 64).
+	MaxUploadGB int `json:"maxUploadGB,omitempty"`
+}
+
+// TCGAllowed KVM yokken TCG emülasyonuna izin verilip verilmediğini döner.
+func (v VMConfig) TCGAllowed() bool { return v.AllowTCG == nil || *v.AllowTCG }
+
+// RAMCheckEnabled deploy öncesi RAM kontrolünün açık olup olmadığını döner.
+func (v VMConfig) RAMCheckEnabled() bool { return v.RAMCheck == nil || *v.RAMCheck }
+
+// WebPortRange WebPorts değerini çözümler ve doğrular.
+func (v VMConfig) WebPortRange() (lo, hi int, err error) {
+	s := v.WebPorts
+	if s == "" {
+		s = DefaultWebPorts
+	}
+	a, b, ok := strings.Cut(s, "-")
+	if !ok {
+		return 0, 0, fmt.Errorf("vm.webPorts %q geçersiz: \"lo-hi\" biçiminde olmalı", s)
+	}
+	lo, e1 := strconv.Atoi(strings.TrimSpace(a))
+	hi, e2 := strconv.Atoi(strings.TrimSpace(b))
+	if e1 != nil || e2 != nil {
+		return 0, 0, fmt.Errorf("vm.webPorts %q geçersiz: sayılar bekleniyordu", s)
+	}
+	if lo < 1024 || hi > 65535 || lo > hi {
+		return 0, 0, fmt.Errorf("vm.webPorts %q geçersiz: 1024 <= lo <= hi <= 65535 olmalı", s)
+	}
+	if hi-lo > 1000 {
+		return 0, 0, fmt.Errorf("vm.webPorts %q geçersiz: aralık en fazla 1000 port olabilir", s)
+	}
+	return lo, hi, nil
+}
+
+// MgmtPrefix MgmtPool değerini çözümler ve doğrular (IPv4, /8../24).
+func (v VMConfig) MgmtPrefix() (netip.Prefix, error) {
+	s := v.MgmtPool
+	if s == "" {
+		s = DefaultMgmtPool
+	}
+	p, err := netip.ParsePrefix(s)
+	if err != nil || !p.Addr().Is4() {
+		return netip.Prefix{}, fmt.Errorf("vm.mgmtPool %q geçersiz: IPv4 CIDR olmalı (ör. %s)", s, DefaultMgmtPool)
+	}
+	if p.Bits() < 8 || p.Bits() > 24 {
+		return netip.Prefix{}, fmt.Errorf("vm.mgmtPool %q geçersiz: önek /8 ile /24 arasında olmalı (lab başına /24 ayrılır)", s)
+	}
+	p = p.Masked()
+	if p.Overlaps(netip.MustParsePrefix(internetBridgeNet)) {
+		return netip.Prefix{}, fmt.Errorf("vm.mgmtPool %q İnternet bulutu ağı %s ile çakışıyor", s, internetBridgeNet)
+	}
+	return p, nil
 }
 
 // Defaults varsayılan değerleri döner.
 func Defaults() Config {
-	return Config{Listen: "0.0.0.0:8080", DataDir: "/var/lib/netlab", Runtime: RuntimeDocker}
+	c := Config{Listen: "0.0.0.0:8080", DataDir: "/var/lib/netlab", Runtime: RuntimeDocker}
+	c.VM.normalize()
+	return c
 }
 
 // Load dosyayı okur; dosya yoksa varsayılanları ve os.ErrNotExist'i sarmalayan
@@ -62,7 +152,30 @@ func Load(path string) (Config, error) {
 	if c.Runtime == "" {
 		c.Runtime = d.Runtime
 	}
+	c.VM.normalize()
 	return c, c.Validate()
+}
+
+// normalize boş VM alanlarını varsayılanla doldurur.
+func (v *VMConfig) normalize() {
+	if v.QemuBinary == "" {
+		v.QemuBinary = DefaultQemuBinary
+	}
+	if v.QemuImg == "" {
+		v.QemuImg = DefaultQemuImg
+	}
+	if v.MgmtPool == "" {
+		v.MgmtPool = DefaultMgmtPool
+	}
+	if v.WebPorts == "" {
+		v.WebPorts = DefaultWebPorts
+	}
+	if v.WebBind == "" {
+		v.WebBind = DefaultWebBind
+	}
+	if v.MaxUploadGB == 0 {
+		v.MaxUploadGB = DefaultMaxUploadGB
+	}
 }
 
 // Validate değerleri doğrular.
@@ -72,8 +185,34 @@ func (c Config) Validate() error {
 	default:
 		return fmt.Errorf("runtime %q geçersiz: \"docker\" veya \"netns\" olmalı", c.Runtime)
 	}
+	if _, err := c.VM.MgmtPrefix(); err != nil {
+		return err
+	}
+	lo, hi, err := c.VM.WebPortRange()
+	if err != nil {
+		return err
+	}
+	if c.VM.WebBind != "" {
+		if _, err := netip.ParseAddr(c.VM.WebBind); err != nil {
+			return fmt.Errorf("vm.webBind %q geçersiz: IP adresi olmalı", c.VM.WebBind)
+		}
+	}
+	if _, ps, err := net.SplitHostPort(c.Listen); err == nil {
+		if lp, err := strconv.Atoi(ps); err == nil && lp >= lo && lp <= hi {
+			return fmt.Errorf("vm.webPorts %d-%d dinleme portunu (%d) içeriyor", lo, hi, lp)
+		}
+	}
+	if c.VM.MaxUploadGB < 0 {
+		return fmt.Errorf("vm.maxUploadGB negatif olamaz")
+	}
 	return nil
 }
+
+// ImagesDir VM disk imajlarının dizinidir.
+func (c Config) ImagesDir() string { return filepath.Join(c.DataDir, "images") }
+
+// VMsDir çalışan VM'lerin disk/durum dizinidir.
+func (c Config) VMsDir() string { return filepath.Join(c.DataDir, "vms") }
 
 // LabsDir topolojilerin saklandığı dizindir.
 func (c Config) LabsDir() string { return filepath.Join(c.DataDir, "labs") }

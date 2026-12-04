@@ -60,6 +60,9 @@ export function LabList({ onOpen, onLogout }: { onOpen: (id: string) => void; on
           <span>NetLab</span>
         </div>
         <div className="spacer" />
+        <button type="button" className="btn" onClick={() => { location.hash = '#/images' }} aria-label="İmajlar">
+          İmajlar
+        </button>
         <ThemeButton />
         <button type="button" className="btn" onClick={onLogout} aria-label="Çıkış yap">
           Çıkış

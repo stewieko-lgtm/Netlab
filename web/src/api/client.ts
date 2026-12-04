@@ -1,4 +1,4 @@
-import type { DeviceType, LabState, LabSummary, Topology } from './types'
+import type { DeviceType, Image, LabState, LabSummary, Topology } from './types'
 
 export class ApiError extends Error {
   status: number
@@ -54,5 +54,11 @@ export const api = {
   deleteLab: (id: string) => request<{ ok: boolean }>('DELETE', `/api/labs/${encodeURIComponent(id)}`),
   deploy: (id: string) => request<{ id: string; status: string }>('POST', `/api/labs/${encodeURIComponent(id)}/deploy`),
   destroy: (id: string) => request<LabState>('POST', `/api/labs/${encodeURIComponent(id)}/destroy`),
+  listImages: () => request<{ images: Image[] }>('GET', '/api/images').then((r) => r.images ?? []),
+  patchImage: (id: string, p: { template?: string; version?: string; name?: string }) =>
+    request<Image>('PATCH', `/api/images/${encodeURIComponent(id)}`, p),
+  deleteImage: (id: string) => request<Record<string, never>>('DELETE', `/api/images/${encodeURIComponent(id)}`),
+  openWeb: (id: string, node: string) =>
+    request<{ port: number; scheme: 'https' | 'http' }>('POST', `/api/labs/${encodeURIComponent(id)}/nodes/${encodeURIComponent(node)}/web`),
   state: (id: string) => request<LabState>('GET', `/api/labs/${encodeURIComponent(id)}/state`),
 }

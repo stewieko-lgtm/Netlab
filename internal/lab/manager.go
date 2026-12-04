@@ -44,6 +44,11 @@ type Manager struct {
 	hub    *events.Hub[Event]
 	// Log deploy adımlarının süre günlüğüdür (nil ise yazılmaz); New'den sonra atanabilir.
 	Log *slog.Logger
+	// VM vm düğümleri için destektir; nil ise vm içeren lab deploy edilemez.
+	// New'den sonra, Deploy'dan önce atanmalıdır.
+	VM *VMSupport
+
+	readyTimeout time.Duration // vm hazır olma beklemesi (0 ise vmReadyTimeout)
 
 	mu   sync.Mutex // labs haritası ve entry.state
 	labs map[string]*entry
@@ -53,6 +58,10 @@ type entry struct {
 	op    sync.Mutex // Deploy/Destroy sıralaması
 	state LabState   // Manager.mu ile korunur
 	inets []io.Closer
+	mgmt  io.Closer // vm yönetim ağı (yoksa nil)
+	// vm hazır olma izleyicileri (watchCancel Manager.mu ile korunur).
+	watchCancel context.CancelFunc
+	watchWG     sync.WaitGroup
 	// cancel sürmekte olan Deploy'un bağlamını iptal eder (Manager.mu ile korunur);
 	// Deploy yokken nil'dir.
 	cancel context.CancelFunc
@@ -139,7 +148,11 @@ func (m *Manager) setNode(e *entry, nodeID string, f func(*NodeState)) {
 	e.state.Nodes[nodeID] = ns
 	id := e.state.ID
 	m.mu.Unlock()
-	m.emit(EventNodeStatus, id, nodeID, ns.Status, ns.Error)
+	msg := ns.Error
+	if msg == "" {
+		msg = ns.Warning
+	}
+	m.emit(EventNodeStatus, id, nodeID, ns.Status, msg)
 }
 
 func (m *Manager) warn(e *entry, format string, a ...any) {
@@ -210,6 +223,7 @@ func (m *Manager) Deploy(ctx context.Context, topo *model.Topology) error {
 	e.state.StartedAt = time.Now()
 	m.mu.Unlock()
 	m.setLab(e, StatusRunning, "")
+	m.watchVMs(e, topo)
 	return nil
 }
 
@@ -223,6 +237,12 @@ func (m *Manager) deploy(ctx context.Context, e *entry, topo *model.Topology) er
 	nodes := map[string]*model.Node{}
 	for i := range topo.Nodes {
 		nodes[topo.Nodes[i].ID] = &topo.Nodes[i]
+	}
+
+	// 1. vm düğümleri: şablon çözümü, RAM denetimi, yönetim ağı ayrımı.
+	plan, err := m.prepareVMs(e, topo)
+	if err != nil {
+		return err
 	}
 
 	// 2. Adlar: tür başına sıralı toplu kayıt (deterministik çakışma çözümü).
@@ -243,13 +263,19 @@ func (m *Manager) deploy(ctx context.Context, e *entry, topo *model.Topology) er
 			tempKeys = append(tempKeys, l.ID+"/a", l.ID+"/b")
 		}
 	}
+	if plan.mgmt != nil {
+		for _, id := range plan.mgmtNodes {
+			vethKeys = append(vethKeys, id+"/"+rt.MgmtIfName)
+		}
+		namer.RegisterAll(kindMgmt, []string{mgmtKey})
+	}
 	namer.RegisterAll(netplumb.KindBridge, bridgeKeys)
 	namer.RegisterAll(netplumb.KindVeth, vethKeys)
 	namer.RegisterAll(netplumb.KindTemp, tempKeys)
 
 	// 3. pc/router düğümleri (paralel).
 	t0 := time.Now()
-	if err := m.startDevices(ctx, e, topo); err != nil {
+	if err := m.startDevices(ctx, e, topo, plan); err != nil {
 		return err
 	}
 	m.logStep(topo.ID, "düğümler hazır", t0)
@@ -281,12 +307,24 @@ func (m *Manager) deploy(ctx context.Context, e *entry, topo *model.Topology) er
 		}
 	}
 
+	// 4b. vm yönetim ağı.
+	if plan.mgmt != nil {
+		t0 = time.Now()
+		if err := m.setupMgmt(ctx, e, namer, nodes, plan); err != nil {
+			return fmt.Errorf("yönetim ağı: %w", err)
+		}
+		m.logStep(topo.ID, "yönetim ağı hazır", t0, "vm", len(plan.mgmtNodes))
+	}
+
 	// 5. Linkler.
 	t0 = time.Now()
 	linked := map[model.Endpoint]bool{}
 	for _, l := range topo.Links {
 		ls, err := m.setupLink(e, namer, nodes, l)
 		if err != nil {
+			return fmt.Errorf("link %s: %w", l.ID, err)
+		}
+		if err := m.bindLinkVMs(ctx, e, nodes, l); err != nil {
 			return fmt.Errorf("link %s: %w", l.ID, err)
 		}
 		linked[l.A], linked[l.B] = true, true
@@ -299,12 +337,12 @@ func (m *Manager) deploy(ctx context.Context, e *entry, topo *model.Topology) er
 
 	// 6. IP, yönlendirme, DHCP (düğümler paralel).
 	t0 = time.Now()
-	err := m.configureDevices(ctx, e, topo, linked)
+	err = m.configureDevices(ctx, e, topo, linked)
 	m.logStep(topo.ID, "IP/DHCP ayarları bitti", t0)
 	return err
 }
 
-func (m *Manager) startDevices(ctx context.Context, e *entry, topo *model.Topology) error {
+func (m *Manager) startDevices(ctx context.Context, e *entry, topo *model.Topology, plan *vmPlan) error {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var errs []error
@@ -323,7 +361,7 @@ func (m *Manager) startDevices(ctx context.Context, e *entry, topo *model.Topolo
 			}
 			m.setNode(e, n.ID, func(s *NodeState) { s.Status = StatusDeploying })
 			tn := time.Now()
-			h, err := m.rt.Create(ctx, rt.NodeSpec{LabID: topo.ID, NodeID: n.ID, Kind: n.Kind, Image: n.Image, Hostname: n.Name})
+			h, err := m.rt.Create(ctx, rt.NodeSpec{LabID: topo.ID, NodeID: n.ID, Kind: n.Kind, Image: n.Image, Hostname: n.Name, VM: plan.specs[n.ID]})
 			if err != nil {
 				fail(fmt.Errorf("oluşturulamadı: %w", err))
 				return
@@ -339,7 +377,11 @@ func (m *Manager) startDevices(ctx context.Context, e *entry, topo *model.Topolo
 				fail(fmt.Errorf("netns yolu alınamadı: %w", err))
 				return
 			}
-			m.setNode(e, n.ID, func(s *NodeState) { s.Status = StatusRunning; s.NetnsPath = p })
+			st := StatusRunning
+			if n.Kind == model.KindVM {
+				st = StatusBooting // hazır olana kadar (bkz. watchVMs)
+			}
+			m.setNode(e, n.ID, func(s *NodeState) { s.Status = st; s.NetnsPath = p })
 			m.logStep(topo.ID, "düğüm başlatıldı", tn, "dugum", n.ID)
 		}()
 	}
@@ -369,11 +411,9 @@ func (m *Manager) setupInternet(e *entry, n model.Node, bridge string) error {
 	if err != nil {
 		return err
 	}
-	uplink := m.uplink
-	if uplink == "" {
-		if uplink, err = m.pl.UplinkInterface(); err != nil {
-			return fmt.Errorf("uplink bulunamadı: %w", err)
-		}
+	uplink, err := m.uplinkIf()
+	if err != nil {
+		return err
 	}
 	c, err := m.pl.SetupInternet(bridge, cidr, uplink)
 	if err != nil {
@@ -381,6 +421,18 @@ func (m *Manager) setupInternet(e *entry, n model.Node, bridge string) error {
 	}
 	e.inets = append(e.inets, c)
 	return nil
+}
+
+// uplinkIf yapılandırılmış ya da otomatik bulunan uplink arayüzünü döner.
+func (m *Manager) uplinkIf() (string, error) {
+	if m.uplink != "" {
+		return m.uplink, nil
+	}
+	u, err := m.pl.UplinkInterface()
+	if err != nil {
+		return "", fmt.Errorf("uplink bulunamadı: %w", err)
+	}
+	return u, nil
 }
 
 func (m *Manager) netns(e *entry, nodeID string) string {
@@ -457,6 +509,9 @@ func (m *Manager) configureDevices(ctx context.Context, e *entry, topo *model.To
 }
 
 func (m *Manager) configureDevice(ctx context.Context, e *entry, n model.Node, linked map[model.Endpoint]bool) error {
+	if n.Kind == model.KindVM {
+		return nil // vm'ye IP/route/DHCP/ip_forward uygulanmaz; konuk kendi yapılandırır
+	}
 	m.mu.Lock()
 	ns := e.state.Nodes[n.ID]
 	m.mu.Unlock()
@@ -548,6 +603,7 @@ func (m *Manager) Destroy(ctx context.Context, labID string) error {
 // güncellenmez (Deploy geri almada çağıran 'error' durumunu kendisi yazar).
 func (m *Manager) destroyLocked(ctx context.Context, e *entry, labID string, quiet bool) error {
 	var errs []error
+	m.stopWatchers(e) // vm hazır olma izleyicileri durdurulur (durum yazmasınlar)
 	m.mu.Lock()
 	prevStatus := e.state.Status
 	handles := map[string]rt.Handle{}
@@ -586,6 +642,12 @@ func (m *Manager) destroyLocked(ctx context.Context, e *entry, labID string, qui
 		}
 	}
 	e.inets = nil
+	if e.mgmt != nil {
+		if err := e.mgmt.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("yönetim ağı kapatılamadı: %w", err))
+		}
+		e.mgmt = nil
+	}
 	if err := m.pl.Teardown(netplumb.NewNamer(labID).Prefix()); err != nil {
 		errs = append(errs, fmt.Errorf("ağ kaynakları silinemedi: %w", err))
 	}
@@ -611,6 +673,7 @@ func (m *Manager) destroyLocked(ctx context.Context, e *entry, labID string, qui
 	}
 	if err == nil {
 		e.state.Links = map[string]LinkState{}
+		e.state.Mgmt = nil
 	}
 	m.mu.Unlock()
 	sort.Strings(ids)

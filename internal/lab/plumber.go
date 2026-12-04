@@ -21,6 +21,10 @@ type Plumber interface {
 	SetSysctl(ns, key, val string) error
 	// SetupInternet bridge'i, NAT'ı ve dnsmasq'ı kurar; Close hepsini geri alır.
 	SetupInternet(bridge, cidr, uplinkIf string) (io.Closer, error)
+	// SetupMgmt VM yönetim ağını kurar: SetupInternet gibi bridge+NAT+dnsmasq,
+	// ek olarak o.Hosts DHCP rezervasyonları ve dinamik havuzsuz (yalnızca
+	// rezervasyonlar) DHCP. Close hepsini geri alır.
+	SetupMgmt(o netplumb.InternetOpts) (io.Closer, error)
 	UplinkInterface() (string, error)
 	Teardown(prefix string) error
 	// FirewallWarning köprülenen trafiğin güvenlik duvarında düşme riski varsa
@@ -78,6 +82,15 @@ func (realPlumber) SetSysctl(ns, key, val string) error {
 
 func (realPlumber) SetupInternet(bridge, cidr, uplinkIf string) (io.Closer, error) {
 	h, err := netplumb.SetupInternet(bridge, cidr, uplinkIf)
+	if err != nil {
+		return nil, err
+	}
+	return h, nil
+}
+
+func (realPlumber) SetupMgmt(o netplumb.InternetOpts) (io.Closer, error) {
+	o.NoDHCPRange = true
+	h, err := netplumb.SetupInternetOpts(o)
 	if err != nil {
 		return nil, err
 	}

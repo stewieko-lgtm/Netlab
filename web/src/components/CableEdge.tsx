@@ -2,7 +2,7 @@ import { memo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { BaseEdge, EdgeLabelRenderer, useInternalNode, type EdgeProps } from '@xyflow/react'
 import type { CableEdge as CableEdgeT } from '../model/flow'
-import { useEditor } from '../store/editor'
+import { nodeIfaceLabel, useEditor } from '../store/editor'
 import { cableGeometry } from '../model/cable'
 import { NODE_CENTER } from './DeviceNode'
 
@@ -19,6 +19,8 @@ function CableEdgeView({ id, source, target, data, selected }: EdgeProps<CableEd
       s.edges.filter((e) => (e.source === source && e.target === target) || (e.source === target && e.target === source)).map((e) => e.id),
     ),
   )
+  const aName = useEditor((s) => nodeIfaceLabel(s, source, data?.aIf ?? ''))
+  const bName = useEditor((s) => nodeIfaceLabel(s, target, data?.bIf ?? ''))
   const live = useEditor((s) => s.runtime.status === 'running')
   if (!sn || !tn) return null
 
@@ -33,10 +35,10 @@ function CableEdgeView({ id, source, target, data, selected }: EdgeProps<CableEd
       {!tooClose && (
         <EdgeLabelRenderer>
           <span className={`cable-label${selected ? ' is-selected' : ''}`} style={{ transform: `translate(-50%, -50%) translate(${la.x}px, ${la.y}px)` }}>
-            {data?.aIf}
+            {aName}
           </span>
           <span className={`cable-label${selected ? ' is-selected' : ''}`} style={{ transform: `translate(-50%, -50%) translate(${lb.x}px, ${lb.y}px)` }}>
-            {data?.bIf}
+            {bName}
           </span>
         </EdgeLabelRenderer>
       )}

@@ -1,0 +1,120 @@
+package templates
+
+import (
+	"reflect"
+	"regexp"
+	"testing"
+)
+
+func TestCatalogInvariants(t *testing.T) {
+	idRe := regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	ifRe := regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,14}$`)
+	seen := map[string]bool{}
+	for _, tp := range Catalog().All() {
+		if !idRe.MatchString(tp.ID) {
+			t.Errorf("%s: geçersiz ID", tp.ID)
+		}
+		if seen[tp.ID] {
+			t.Errorf("%s: tekrar eden ID", tp.ID)
+		}
+		seen[tp.ID] = true
+		if len(tp.IfNames) != tp.NICs || len(tp.IfLabels) != tp.NICs {
+			t.Errorf("%s: IfNames/IfLabels/NICs uyumsuz", tp.ID)
+		}
+		names := map[string]bool{}
+		for _, n := range tp.IfNames {
+			if !ifRe.MatchString(n) || n == "mgmt0" || names[n] {
+				t.Errorf("%s: geçersiz/çakışan arayüz adı %q", tp.ID, n)
+			}
+			names[n] = true
+		}
+		if tp.CPUs <= 0 || tp.RAMMB <= 0 {
+			t.Errorf("%s: CPUs/RAMMB > 0 olmalı", tp.ID)
+		}
+		ok := false
+		for _, c := range tp.Consoles {
+			ok = ok || c == tp.Console
+		}
+		if !ok {
+			t.Errorf("%s: Console Consoles içinde değil", tp.ID)
+		}
+		if tp.InstallFromISO {
+			hasISO := false
+			for _, a := range tp.Accept {
+				hasISO = hasISO || a == "iso"
+			}
+			if tp.DiskGB <= 0 || !hasISO {
+				t.Errorf("%s: InstallFromISO için DiskGB>0 ve iso gerekli", tp.ID)
+			}
+		}
+	}
+}
+
+func TestSuggestWorkspaceNotSpace(t *testing.T) {
+	for _, f := range []string{"workspace1.qcow2", "myspace-1.qcow2"} {
+		for _, id := range Catalog().Suggest(f) {
+			if id == "junos-space" {
+				t.Errorf("%s junos-space ile eşleşmemeli", f)
+			}
+		}
+	}
+	if got := Catalog().Suggest("junos-space-24.1.qcow2"); len(got) == 0 || got[0] != "junos-space" {
+		t.Errorf("junos-space eşleşmeli: %v", got)
+	}
+}
+
+func TestAllDeepCopy(t *testing.T) {
+	a := Catalog().All()
+	orig := a[0].IfNames[0]
+	a[0].IfNames[0] = "bozuk"
+	a[0].Accept[0] = "bozuk"
+	b := Catalog().All()
+	if b[0].IfNames[0] != orig || b[0].Accept[0] == "bozuk" {
+		t.Error("All() kataloğu paylaşıyor")
+	}
+	g, _ := Catalog().Get(a[0].ID)
+	if g.IfNames[0] != orig {
+		t.Error("katalog değişti")
+	}
+}
+
+func TestGet(t *testing.T) {
+	if _, ok := Catalog().Get("vsrx"); !ok {
+		t.Error("vsrx bulunamadı")
+	}
+	if _, ok := Catalog().Get("yok"); ok {
+		t.Error("yok bulundu")
+	}
+}
+
+func TestSuggest(t *testing.T) {
+	cases := []struct{ file, want string }{
+		{"vJunos-switch-23.2R1.14.qcow2", "vjunos-switch"},
+		{"vJunos-router-23.2R1.15.qcow2", "vjunos-router"},
+		{"junos-vsrx3-x86-64-23.2R1.13.qcow2", "vsrx"},
+		{"space-24.1R1.4.qcow2", "junos-space"},
+		{"ise-3.3.0.430.SPA.x86_64.iso", "cisco-ise"},
+		{"vios-adventerprisek9-m.spa.159-3.m6.qcow2", "cisco-iosv"},
+		{"vios_l2-adventerprisek9-m.ssa.high_iron_20200929.qcow2", "cisco-iosvl2"},
+		{"c8000v-universalk9_16G_serial.17.13.01a.qcow2", "cisco-c8000v"},
+		{"chr-7.16.img", "mikrotik-chr"},
+		{"fortios.qcow2", "fortigate"},
+		{"alpine-virt-3.20.3-x86_64.iso", "generic-linux"},
+		{"random.qcow2", ""},
+	}
+	for _, c := range cases {
+		got := Catalog().Suggest(c.file)
+		if c.want == "" {
+			if len(got) != 0 {
+				t.Errorf("%s: boş bekleniyordu, %v", c.file, got)
+			}
+			continue
+		}
+		if len(got) == 0 || got[0] != c.want {
+			t.Errorf("%s: %v, ilk beklenen %s", c.file, got, c.want)
+		}
+		if c.want == "cisco-iosvl2" && !reflect.DeepEqual(got, []string{"cisco-iosvl2"}) {
+			t.Errorf("%s: iosv'ye eşleşmemeli: %v", c.file, got)
+		}
+	}
+}

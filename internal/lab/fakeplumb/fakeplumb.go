@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/stewieko-lgtm/netlab/internal/netplumb"
 )
 
 // Call bir çağrının kaydıdır.
@@ -31,6 +33,7 @@ type Plumber struct {
 	closed    int
 	teardowns []string
 	prefixes  []string
+	mgmt      []netplumb.InternetOpts
 }
 
 // New boş bir sahte Plumber döner.
@@ -117,6 +120,30 @@ func (p *Plumber) SetupInternet(bridge, cidr, uplinkIf string) (io.Closer, error
 	}
 	p.add(bridge)
 	return &closer{p: p, bridge: bridge}, nil
+}
+
+// SetupMgmt yönetim ağını kaydeder (Call.Args: bridge, cidr, uplink, ardından
+// her rezervasyon için "MAC,IP,Ad"); Close köprüyü siler.
+func (p *Plumber) SetupMgmt(o netplumb.InternetOpts) (io.Closer, error) {
+	args := []string{o.Bridge, o.CIDR, o.Uplink}
+	for _, h := range o.Hosts {
+		args = append(args, h.MAC+","+h.IP+","+h.Name)
+	}
+	if err := p.rec("SetupMgmt", args...); err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	p.mgmt = append(p.mgmt, o)
+	p.mu.Unlock()
+	p.add(o.Bridge)
+	return &closer{p: p, bridge: o.Bridge}, nil
+}
+
+// MgmtSetups SetupMgmt'e verilen seçeneklerin kaydını döner.
+func (p *Plumber) MgmtSetups() []netplumb.InternetOpts {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]netplumb.InternetOpts(nil), p.mgmt...)
 }
 
 func (p *Plumber) UplinkInterface() (string, error) {

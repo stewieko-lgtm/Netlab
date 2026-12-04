@@ -219,6 +219,9 @@ func (s *Server) handleDeleteLab(w http.ResponseWriter, r *http.Request) {
 		s.storeErr(w, "delete", id, err)
 		return
 	}
+	if s.o.WebProxy != nil {
+		s.o.WebProxy.CloseLab(id)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -270,6 +273,9 @@ func (s *Server) handleDestroy(w http.ResponseWriter, r *http.Request) {
 		s.log.Error("lab yıkılamadı", "lab", id, "err", err)
 		writeError(w, http.StatusInternalServerError, "Lab tamamen yıkılamadı; ayrıntı sunucu günlüğündedir.")
 		return
+	}
+	if s.o.WebProxy != nil {
+		s.o.WebProxy.CloseLab(id)
 	}
 	writeJSON(w, http.StatusOK, s.labState(id))
 }

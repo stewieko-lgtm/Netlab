@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"sync"
 	"syscall"
@@ -16,13 +17,19 @@ import (
 
 	"github.com/stewieko-lgtm/netlab/internal/api"
 	"github.com/stewieko-lgtm/netlab/internal/config"
+	"github.com/stewieko-lgtm/netlab/internal/images"
 	"github.com/stewieko-lgtm/netlab/internal/lab"
+	"github.com/stewieko-lgtm/netlab/internal/model"
 	rt "github.com/stewieko-lgtm/netlab/internal/runtime"
 	"github.com/stewieko-lgtm/netlab/internal/runtime/docker"
 	"github.com/stewieko-lgtm/netlab/internal/runtime/netnsrt"
+	"github.com/stewieko-lgtm/netlab/internal/runtime/qemurt"
+	"github.com/stewieko-lgtm/netlab/internal/runtime/router"
 	"github.com/stewieko-lgtm/netlab/internal/store"
+	"github.com/stewieko-lgtm/netlab/internal/templates"
 	"github.com/stewieko-lgtm/netlab/internal/trace"
 	"github.com/stewieko-lgtm/netlab/internal/version"
+	"github.com/stewieko-lgtm/netlab/internal/webproxy"
 )
 
 func newRuntime(cfg config.Config) (rt.Runtime, error) {
@@ -68,12 +75,24 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	}
 
 	creds := newCredentials(*path, cfg, []byte(secret), log)
-	runtimeImpl, err := newRuntime(cfg)
+	baseRT, err := newRuntime(cfg)
 	if err != nil {
 		fmt.Fprintln(stderr, "Runtime başlatılamadı:", err)
 		return 1
 	}
-	if d, ok := runtimeImpl.(*docker.Runtime); ok {
+	qemuRT := qemurt.New(qemurt.Options{
+		VMsDir: cfg.VMsDir(), QemuBinary: cfg.VM.QemuBinary, QemuImg: cfg.VM.QemuImg,
+		AllowTCG: cfg.VM.TCGAllowed(),
+		Log:      func(msg string, a ...any) { log.Info(msg, a...) },
+	})
+	runtimeImpl, err := router.New(map[model.NodeKind]rt.Runtime{
+		model.KindPC: baseRT, model.KindRouter: baseRT, model.KindVM: qemuRT,
+	})
+	if err != nil {
+		fmt.Fprintln(stderr, "Runtime başlatılamadı:", err)
+		return 1
+	}
+	if d, ok := baseRT.(*docker.Runtime); ok {
 		pctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := d.Ping(pctx); err != nil {
 			log.Warn("Docker'a ulaşılamıyor; lab deploy başarısız olur (netlab doctor ile bakın)", "err", err)
@@ -86,8 +105,53 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	st := &store.Store{Dir: cfg.LabsDir()}
+	for _, d := range []string{cfg.ImagesDir(), cfg.VMsDir()} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			fmt.Fprintln(stderr, "Veri dizini oluşturulamadı:", err)
+			return 1
+		}
+	}
+	cat := templates.Catalog()
+	lib := &images.Library{
+		Dir: cfg.ImagesDir(), QemuImg: cfg.VM.QemuImg, Suggest: cat.Suggest,
+		Log:            func(f string, a ...any) { log.Info(fmt.Sprintf(f, a...)) },
+		MaxUploadBytes: int64(cfg.VM.MaxUploadGB) << 30,
+	}
+	if err := lib.Init(); err != nil {
+		fmt.Fprintln(stderr, "İmaj kütüphanesi başlatılamadı:", err)
+		return 1
+	}
+	lib.CleanupStale(7 * 24 * time.Hour)
+	mgmtPool, err := cfg.VM.MgmtPrefix()
+	if err != nil {
+		fmt.Fprintln(stderr, "Hata:", err)
+		return 1
+	}
+	lo, hi, err := cfg.VM.WebPortRange()
+	if err != nil {
+		fmt.Fprintln(stderr, "Hata:", err)
+		return 1
+	}
+	wp := &webproxy.Pool{Lo: lo, Hi: hi, BindAddr: cfg.VM.WebBind, Log: func(m string, a ...any) { log.Info(m, a...) }}
+	qemuBin, qemuInfo := cfg.VM.QemuBinary, "yok"
+	if qemuBin == "" {
+		qemuBin = config.DefaultQemuBinary
+	}
+	if p, err := exec.LookPath(qemuBin); err == nil {
+		qemuInfo = p
+	}
+	kvmInfo := "yok (TCG)"
+	if _, err := os.Stat("/dev/kvm"); err == nil {
+		kvmInfo = "var"
+	}
+	log.Info(fmt.Sprintf("VM desteği: qemu=%s, kvm=%s, imaj dizini=%s", qemuInfo, kvmInfo, cfg.ImagesDir()))
+
 	mgr := lab.New(runtimeImpl, nil, cfg.Uplink)
 	mgr.Log = log
+	mgr.VM = &lab.VMSupport{
+		Resolve: api.NewVMResolver(cat, lib), MemAvailable: lab.MemAvailableFromProc,
+		RAMCheck: cfg.VM.RAMCheckEnabled(), MgmtPool: mgmtPool,
+	}
 
 	cctx, ccancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	if err := mgr.Cleanup(cctx); err != nil {
@@ -102,6 +166,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		Store: st, Manager: mgr, Tracer: tr, Runtime: runtimeImpl,
 		PasswordHash: cfg.PasswordHash, SessionSecret: []byte(secret), Credentials: creds.Get,
 		DefaultImages: docker.DefaultImages, Logger: log,
+		Images: lib, Templates: cat, MaxUploadBytes: lib.MaxUploadBytes, WebProxy: wp,
 	})
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
@@ -126,6 +191,18 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 			creds.Reload()
 		}
 	}()
+	go func() {
+		t := time.NewTicker(6 * time.Hour)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				lib.CleanupStale(7 * 24 * time.Hour)
+			}
+		}
+	}()
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpSrv.Serve(ln) }()
 
@@ -143,6 +220,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	_ = httpSrv.Shutdown(sctx)
 	scancel()
 	srv.Close()
+	wp.CloseAll()
 	if !destroyAll(mgr, log) {
 		code = 1
 	}

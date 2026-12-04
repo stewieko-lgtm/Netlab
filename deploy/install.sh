@@ -7,20 +7,21 @@
 #   --yes, -y          soru sorma (varsayılan cevaplar)
 #   --runtime docker|netns   cihaz çalışma ortamı (varsayılan docker)
 #   --no-images        cihaz imajlarını derleme
+#   --no-qemu          QEMU paketlerini (qemu-system-x86 qemu-utils) kurma
 #   --listen ADRES     dinleme adresi (varsayılan 0.0.0.0:8080; yalnızca yeni config için)
 #   --help
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(dirname "$here")"
-# shellcheck source=deploy/lib.sh
-# shellcheck disable=SC1091
+# shellcheck source=lib.sh
 . "$here/lib.sh"
 
 DRY=0
 YES=0
 RUNTIME=docker
 NO_IMAGES=0
+NO_QEMU=0
 LISTEN=0.0.0.0:8080
 BIN=/usr/local/bin/netlab
 CONF_DIR=/etc/netlab
@@ -36,6 +37,7 @@ while [ $# -gt 0 ]; do
         --dry-run) DRY=1 ;;
         --yes | -y) YES=1 ;;
         --no-images) NO_IMAGES=1 ;;
+        --no-qemu) NO_QEMU=1 ;;
         --runtime)
             [ $# -ge 2 ] || die "--runtime için değer gerekli (docker|netns)"
             RUNTIME=$2
@@ -79,18 +81,24 @@ else
 fi
 
 arch=$(uname -m)
+X86=0
 case "$arch" in
-    x86_64) ok "Mimari: amd64" ;;
+    x86_64)
+        ok "Mimari: amd64"
+        X86=1
+        ;;
     aarch64 | arm64)
-        warn "Mimari arm64: kurulum çalışır ama ileride yüklenecek x86 VM imajları (Aşama 2) çalışmaz."
+        warn "Mimari arm64: kurulum çalışır ama x86 VM imajları (QEMU/VM cihazları) çalışmaz; QEMU paketleri kurulmayacak."
         ;;
     *) warn "Bilinmeyen mimari: $arch" ;;
 esac
 
+KVM_MSG="KVM yok — sanal sunucuda iç içe sanallaştırma (nested virtualization) açılmalı; VM'ler çok yavaş çalışır, Juniper vJunos/vSRX çalışmaz"
 if [ -e /dev/kvm ]; then
     ok "/dev/kvm var"
 else
-    info "/dev/kvm yok: Aşama 1 için gerekmez. İleride VM imajları için VMware'de VT-x/EPT'yi açın — docs/vmware-hazirlik.md"
+    warn "$KVM_MSG"
+    info "VMware'de VT-x/EPT'yi açın — docs/vmware-hazirlik.md"
 fi
 
 SYSTEMD=0
@@ -120,6 +128,14 @@ if [ "$RUNTIME" = docker ]; then
         # Ubuntu'nun docker.io paketi buildx'i getirmez; imaj derlemesi için ayrıca gerekir.
         pkgs+=(docker.io docker-buildx)
     fi
+fi
+
+if [ "$NO_QEMU" = 1 ]; then
+    info "--no-qemu: QEMU paketleri atlandı (VM cihazları çalışmaz)"
+elif [ "$X86" = 1 ]; then
+    pkgs+=(qemu-system-x86 qemu-utils)
+else
+    warn "x86_64 değil: QEMU paketleri (qemu-system-x86 qemu-utils) atlandı; VM cihazları çalışmaz."
 fi
 
 go_ok() { # PATH'teki go >= 1.22 mi?
