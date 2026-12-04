@@ -108,8 +108,17 @@ if [ "$RUNTIME" = docker ]; then
     # Docker başka yoldan (Docker CE / get.docker.com) kurulmuşsa docker.io ile çakışır; dokunma.
     if command -v dockerd >/dev/null 2>&1 && command -v docker >/dev/null 2>&1; then
         info "Docker zaten kurulu ($(command -v dockerd)); docker.io kurulmayacak"
+        # images/build.sh BuildKit (--secret) kullanır; buildx eksikse Docker'ın kaynağına uygun paketi ekle.
+        if ! docker buildx version >/dev/null 2>&1; then
+            if dpkg -s docker-ce-cli >/dev/null 2>&1; then
+                pkgs+=(docker-buildx-plugin)
+            else
+                pkgs+=(docker-buildx)
+            fi
+        fi
     else
-        pkgs+=(docker.io)
+        # Ubuntu'nun docker.io paketi buildx'i getirmez; imaj derlemesi için ayrıca gerekir.
+        pkgs+=(docker.io docker-buildx)
     fi
 fi
 
