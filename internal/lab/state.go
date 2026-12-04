@@ -83,7 +83,7 @@ type LinkState struct {
 
 // Event lab/düğüm durum değişikliği olayıdır.
 type Event struct {
-	Type    string    `json:"type"` // "lab.status" | "node.status"
+	Type    string    `json:"type"` // "lab.status" | "node.status" | "lab.links"
 	LabID   string    `json:"labId"`
 	NodeID  string    `json:"nodeId,omitempty"`
 	Status  string    `json:"status"`
@@ -94,6 +94,9 @@ type Event struct {
 const (
 	EventLabStatus  = "lab.status"
 	EventNodeStatus = "node.status"
+	// EventLinksChanged çalışan lab'ın link kümesi/durumu değişince (LabState ile) yayınlanır;
+	// trace yakalamayı yeniden başlatır.
+	EventLinksChanged = "lab.links"
 )
 
 func (s LabState) clone() LabState {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {
   Background,
   BackgroundVariant,
@@ -29,6 +29,8 @@ import { CableEdgeComponent } from './CableEdge'
 import { ConnectDialog } from './ConnectDialog'
 import { DeviceNodeComponent, NODE_CENTER } from './DeviceNode'
 import { Inspector } from './Inspector'
+import { EdgeMenu } from './menus/EdgeMenu'
+import { NodeMenu } from './menus/NodeMenu'
 import { PacketLayer } from './PacketLayer'
 import { DND_MIME, DND_MIME_LEGACY, Palette } from './Palette'
 import { parseDnd } from '../model/vm'
@@ -87,6 +89,7 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
     void fitRef.current({ maxZoom: 1, minZoom: isNarrow() ? 0.5 : 0.2, padding: isNarrow() ? 0.08 : 0.2, duration: animate ? 250 : 0 })
   }, [])
   const [pending, setPending] = useState<{ source: string; target: string } | null>(null)
+  const [menu, setMenu] = useState<{ kind: 'node' | 'edge'; id: string; x: number; y: number } | null>(null)
   const [loadError, setLoadError] = useState('')
   const [loading, setLoading] = useState(true)
 
@@ -173,6 +176,16 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
     return canConnect(s.nodes, s.edges, c.source, c.target).ok
   }, [])
 
+  const closeMenu = useCallback(() => setMenu(null), [])
+  const onNodeContextMenu = useCallback((e: ReactMouseEvent, n: { id: string }) => {
+    e.preventDefault()
+    setMenu({ kind: 'node', id: n.id, x: e.clientX, y: e.clientY })
+  }, [])
+  const onEdgeContextMenu = useCallback((e: ReactMouseEvent, ed: { id: string }) => {
+    e.preventDefault()
+    setMenu({ kind: 'edge', id: ed.id, x: e.clientX, y: e.clientY })
+  }, [])
+
   const onConnect = useCallback((c: Connection) => setPending({ source: c.source, target: c.target }), [])
 
   const onConnectEnd = useCallback(
@@ -236,6 +249,9 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
+            onNodeContextMenu={onNodeContextMenu}
+            onEdgeContextMenu={onEdgeContextMenu}
+            onPaneClick={closeMenu}
             onConnectEnd={onConnectEnd}
             isValidConnection={isValidConnection}
             connectionMode={ConnectionMode.Loose}
@@ -251,6 +267,7 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
             // event yalnızca kullanıcı etkileşiminde doludur (fitView/zoom düğmeleri null verir).
             onMoveStart={(e) => {
               if (e) autoFit.current = false
+              closeMenu()
             }}
             aria-label="Topoloji tuvali"
           >
@@ -288,6 +305,8 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
         <Inspector />
       </div>
       <BottomPanel labId={labId} />
+      {menu?.kind === 'node' && <NodeMenu nodeId={menu.id} x={menu.x} y={menu.y} onClose={closeMenu} />}
+      {menu?.kind === 'edge' && <EdgeMenu edgeId={menu.id} x={menu.x} y={menu.y} onClose={closeMenu} />}
       {pending && <ConnectDialog source={pending.source} target={pending.target} onClose={() => setPending(null)} />}
     </div>
   )

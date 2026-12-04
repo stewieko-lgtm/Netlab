@@ -6,7 +6,7 @@ import {
   type NodeChange,
   type XYPosition,
 } from '@xyflow/react'
-import type { ApiInterface, DeviceType, Kind, LabState, Status, Topology } from '../api/types'
+import type { Annotation, ApiInterface, Impairment, DeviceType, Kind, LabState, Status, Topology } from '../api/types'
 import { fromFlow, toFlow, type TopologyMeta } from '../model/convert'
 import type { CableEdge, DeviceData, DeviceNode } from '../model/flow'
 import { nextLinkId, nextNodeId } from '../model/ids'
@@ -56,6 +56,7 @@ interface EditorState {
   meta: TopologyMeta | null
   nodes: DeviceNode[]
   edges: CableEdge[]
+  annotations: Annotation[]
   dirty: boolean
   saving: boolean
   conflict: boolean
@@ -81,6 +82,13 @@ interface EditorState {
   removeSelected: () => void
   removeEdge: (id: string) => void
   removeNode: (id: string) => void
+  addAnnotation: (a: Omit<Annotation, 'id'> & { id?: string }) => string
+  updateAnnotation: (id: string, patch: Partial<Omit<Annotation, 'id'>>) => void
+  removeAnnotation: (id: string) => void
+  setNodeDay0: (id: string, day0: string) => void
+  setLinkImpair: (id: string, impair: Impairment | undefined) => void
+  /** Sunucu yeni sürüm döndürünce (ör. impair PUT) yerel sürümü eşitler; dirty'ye dokunmaz. */
+  bumpVersion: (version: number) => void
 
   applyLabState: (s: LabState) => void
   setLabStatus: (status: Status, message?: string) => void
@@ -93,6 +101,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   meta: null,
   nodes: [],
   edges: [],
+  annotations: [],
   dirty: false,
   saving: false,
   conflict: false,
@@ -103,11 +112,12 @@ export const useEditor = create<EditorState>((set, get) => ({
   setDeviceTypes: (deviceTypes) => set({ deviceTypes }),
 
   load: (t) => {
-    const { nodes, edges } = toFlow(t)
+    const { nodes, edges, annotations } = toFlow(t)
     set({
       meta: { id: t.id, name: t.name, version: t.version, createdAt: t.createdAt, updatedAt: t.updatedAt },
       nodes,
       edges,
+      annotations,
       dirty: false,
       conflict: false,
       saving: false,
@@ -115,7 +125,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     })
   },
 
-  reset: () => set({ meta: null, nodes: [], edges: [], dirty: false, conflict: false, runtime: emptyRuntime() }),
+  reset: () => set({ meta: null, nodes: [], edges: [], annotations: [], dirty: false, conflict: false, runtime: emptyRuntime() }),
 
   // Kaydetme sırasında kullanıcı başka bir şey değiştirmiş olabilir; yalnızca sürüm bilgisi güncellenir.
   markSaved: (t) =>
@@ -260,6 +270,48 @@ export const useEditor = create<EditorState>((set, get) => ({
     }))
   },
 
+  // Notlar lab çalışırken de düzenlenebilir (kilit yok).
+  addAnnotation: (a) => {
+    const taken = new Set(get().annotations.map((x) => x.id))
+    let id = a.id && !taken.has(a.id) ? a.id : ''
+    for (let i = taken.size + 1; !id; i++) if (!taken.has(`note${i}`)) id = `note${i}`
+    set((s) => ({ annotations: [...s.annotations, { ...a, id }], dirty: true }))
+    return id
+  },
+
+  updateAnnotation: (id, patch) =>
+    set((s) => ({ annotations: s.annotations.map((a) => (a.id === id ? { ...a, ...patch, id } : a)), dirty: true })),
+
+  removeAnnotation: (id) => set((s) => ({ annotations: s.annotations.filter((a) => a.id !== id), dirty: true })),
+
+  setNodeDay0: (id, day0) => {
+    if (isLocked(get().runtime.status)) return
+    set((s) => ({
+      nodes: s.nodes.map((n) => {
+        if (n.id !== id) return n
+        const { day0: _old, ...rest } = n.data
+        void _old
+        return { ...n, data: day0 ? { ...rest, day0 } : rest }
+      }),
+      dirty: true,
+    }))
+  },
+
+  // Bağlantı kayıpları çalışırken de uygulanabilir (PUT .../impair), bu yüzden kilit yok.
+  setLinkImpair: (id, impair) =>
+    set((s) => ({
+      edges: s.edges.map((e) => {
+        if (e.id !== id || !e.data) return e
+        const { impair: _old, ...rest } = e.data
+        void _old
+        return { ...e, data: impair ? { ...rest, impair } : rest }
+      }),
+      dirty: true,
+    })),
+
+  bumpVersion: (version) =>
+    set((s) => (s.meta && version > s.meta.version ? { meta: { ...s.meta, version } } : {})),
+
   applyLabState: (st) =>
     set((s) => {
       const nodes: Record<string, Status> = {}
@@ -288,6 +340,6 @@ export const useEditor = create<EditorState>((set, get) => ({
 
   toTopology: () => {
     const s = get()
-    return s.meta ? fromFlow(s.meta, s.nodes, s.edges) : null
+    return s.meta ? fromFlow(s.meta, s.nodes, s.edges, s.annotations) : null
   },
 }))

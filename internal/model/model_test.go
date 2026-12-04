@@ -1,6 +1,8 @@
 package model
 
 import (
+	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 )
@@ -222,5 +224,93 @@ func TestNormalize(t *testing.T) {
 	y.Normalize()
 	if y.Nodes == nil || y.Links == nil {
 		t.Fatal("Nodes/Links normalize edilmedi")
+	}
+}
+
+func TestValidateDay0(t *testing.T) {
+	tp := valid()
+	tp.Nodes[0].Day0 = strings.Repeat("x", MaxDay0Bytes)
+	if err := tp.Validate(); err != nil {
+		t.Fatalf("sınırdaki day0 kabul edilmeli: %v", err)
+	}
+	tp.Nodes[0].Day0 += "x"
+	if err := tp.Validate(); err == nil || !strings.Contains(err.Error(), "day0") {
+		t.Fatalf("büyük day0 reddedilmeli: %v", err)
+	}
+}
+
+func TestValidateImpair(t *testing.T) {
+	ok := []Impairment{{}, {DelayMs: 60000, JitterMs: 10000, LossPct: 100, RateMbit: 100000}, {DelayMs: 5, JitterMs: 50}}
+	for _, imp := range ok {
+		tp := valid()
+		i := imp
+		tp.Links[0].Impair = &i
+		if err := tp.Validate(); err != nil {
+			t.Errorf("%+v kabul edilmeli: %v", imp, err)
+		}
+	}
+	bad := []Impairment{{DelayMs: -1}, {DelayMs: 60001}, {JitterMs: 10001}, {JitterMs: -1},
+		{LossPct: -0.1}, {LossPct: 100.1}, {RateMbit: -1}, {RateMbit: 100001}, {LossPct: math.NaN()}}
+	for _, imp := range bad {
+		tp := valid()
+		i := imp
+		tp.Links[0].Impair = &i
+		if err := tp.Validate(); err == nil || !strings.Contains(err.Error(), "impair") {
+			t.Errorf("%+v reddedilmeli: %v", imp, err)
+		}
+	}
+}
+
+func fp(f float64) *float64 { return &f }
+
+func TestAnnotationOpacityNilAndJSON(t *testing.T) {
+	var a Annotation
+	if err := json.Unmarshal([]byte(`{"id":"n1","kind":"rect"}`), &a); err != nil {
+		t.Fatal(err)
+	}
+	if a.Opacity != nil || a.EffectiveOpacity() != 1 {
+		t.Errorf("alan yokken nil/1 beklenir: %v", a.Opacity)
+	}
+	b, _ := json.Marshal(a)
+	if strings.Contains(string(b), "opacity") {
+		t.Errorf("nil opaklık JSON'a yazılmamalı: %s", b)
+	}
+	a.Opacity = fp(0)
+	if a.EffectiveOpacity() != 0 {
+		t.Errorf("açık 0 korunmalı")
+	}
+}
+
+func TestValidateAnnotations(t *testing.T) {
+	good := Annotation{ID: "n1", Kind: "text", Text: "merhaba", Color: "#a1B2c3", Opacity: fp(0.5), FontSize: 12}
+	tp := valid()
+	tp.Annotations = []Annotation{good, {ID: "n2", Kind: "rect", Opacity: fp(1)}, {ID: "n3", Kind: "ellipse"}}
+	if err := tp.Validate(); err != nil {
+		t.Fatalf("geçerli notlar: %v", err)
+	}
+	mut := map[string]func(a *Annotation){
+		"kimlik":  func(a *Annotation) { a.ID = "Bad ID" },
+		"tür":     func(a *Annotation) { a.Kind = "line" },
+		"metin":   func(a *Annotation) { a.Text = strings.Repeat("x", 2001) },
+		"renk":    func(a *Annotation) { a.Color = "red" },
+		"renk2":   func(a *Annotation) { a.Color = "#fff" },
+		"opaklık": func(a *Annotation) { a.Opacity = fp(1.1) },
+		"opak2":   func(a *Annotation) { a.Opacity = fp(-0.1) },
+		"yazı":    func(a *Annotation) { a.FontSize = 7 },
+		"yazı2":   func(a *Annotation) { a.FontSize = 97 },
+	}
+	for name, f := range mut {
+		a := good
+		f(&a)
+		tp := valid()
+		tp.Annotations = []Annotation{a}
+		if err := tp.Validate(); err == nil {
+			t.Errorf("%s: reddedilmeli", name)
+		}
+	}
+	tp = valid()
+	tp.Annotations = []Annotation{good, good}
+	if err := tp.Validate(); err == nil || !strings.Contains(err.Error(), "birden fazla") {
+		t.Fatalf("yinelenen kimlik reddedilmeli: %v", err)
 	}
 }

@@ -6,9 +6,11 @@ import (
 	"errors"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/stewieko-lgtm/netlab/internal/model"
 	"github.com/stewieko-lgtm/netlab/internal/netplumb"
 )
 
@@ -97,6 +99,23 @@ func (p *Plumber) SetAddr(ns, ifName, cidr string) error {
 func (p *Plumber) SetDefaultRoute(ns, gw string) error { return p.rec("SetDefaultRoute", ns, gw) }
 
 func (p *Plumber) SetSysctl(ns, key, val string) error { return p.rec("SetSysctl", ns, key, val) }
+
+// SetImpairment çağrıyı "SetImpairment" olarak kaydeder; argümanlar ns, ifname,
+// "delay=<ms>", "jitter=<ms>", "loss=<pct>", "rate=<mbit>" şeklindedir.
+func (p *Plumber) SetImpairment(ns, ifname string, imp model.Impairment) error {
+	return p.rec("SetImpairment", ns, ifname,
+		"delay="+strconv.Itoa(imp.DelayMs), "jitter="+strconv.Itoa(imp.JitterMs),
+		"loss="+strconv.FormatFloat(imp.LossPct, 'g', -1, 64), "rate="+strconv.FormatFloat(imp.RateMbit, 'g', -1, 64))
+}
+
+// SetLinkUp çağrıyı "SetLinkUp" olarak kaydeder; argümanlar ns, ifname, "up"|"down".
+func (p *Plumber) SetLinkUp(ns, ifname string, up bool) error {
+	state := "down"
+	if up {
+		state = "up"
+	}
+	return p.rec("SetLinkUp", ns, ifname, state)
+}
 
 type closer struct {
 	p      *Plumber

@@ -56,6 +56,7 @@ type Runtime struct {
 	readyErr   error
 	binds      map[string][]string // Handle.ID -> bağlanan arayüzler
 	vncPeers   []net.Conn
+	usage      map[string]rt.Usage // Handle.ID -> SetUsage ile verilen değer
 }
 
 // Option New için seçenektir.
@@ -101,6 +102,7 @@ var (
 	_ rt.InterfaceBinder = (*Runtime)(nil)
 	_ rt.ReadyWaiter     = (*Runtime)(nil)
 	_ rt.VNCDialer       = (*Runtime)(nil)
+	_ rt.UsageProber     = (*Runtime)(nil)
 )
 
 func (r *Runtime) Name() string { return r.name }
@@ -403,4 +405,27 @@ func (p *PTY) Sizes() [][2]uint16 {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([][2]uint16(nil), p.sizes...)
+}
+
+// SetUsage h için Usage'in döneceği değeri ayarlar.
+func (r *Runtime) SetUsage(h rt.Handle, u rt.Usage) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.usage == nil {
+		r.usage = map[string]rt.Usage{}
+	}
+	r.usage[h.ID] = u
+}
+
+// Usage SetUsage ile verilen değeri (yoksa sıfır değeri) döner; düğüm yoksa ErrNotFound.
+func (r *Runtime) Usage(ctx context.Context, h rt.Handle) (rt.Usage, error) {
+	err := r.begin(Call{Method: "Usage", Handle: h})
+	defer r.mu.Unlock()
+	if err != nil {
+		return rt.Usage{}, err
+	}
+	if _, ok := r.nodes[h.ID]; !ok {
+		return rt.Usage{}, rt.ErrNotFound
+	}
+	return r.usage[h.ID], nil
 }

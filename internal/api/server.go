@@ -105,7 +105,7 @@ func New(o Options) *Server {
 	s.watchWebProxy()
 	mux := http.NewServeMux()
 	s.routes(mux)
-	s.handler = securityHeaders(limitBody(s.csrf(mux)))
+	s.handler = securityHeaders(s.limitBody(s.csrf(mux)))
 	return s
 }
 
@@ -150,6 +150,15 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.Handle("GET /ws/vnc/{lab}/{node}", a(s.handleWSVNC))
 	mux.Handle("POST /api/labs/{id}/nodes/{node}/web", a(s.handleNodeWeb))
 
+	s.registerDiskRoutes(mux, a)
+	s.registerNodeOpsRoutes(mux, a)
+	s.registerImpairRoutes(mux, a)
+	s.registerCaptureRoutes(mux, a)
+	s.registerSnapshotRoutes(mux, a)
+	s.registerLabZipRoutes(mux, a)
+	s.registerSystemRoutes(mux, a)
+	s.registerDay0Routes(mux, a)
+
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Böyle bir uç yok.")
 	})
@@ -179,14 +188,29 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-func limitBody(next http.Handler) http.Handler {
+// notImplemented henüz gerçekleştirilmemiş uçlar için 501 döner.
+func notImplemented(w http.ResponseWriter) {
+	writeError(w, http.StatusNotImplemented, "Bu özellik henüz gerçekleştirilmedi.")
+}
+
+func (s *Server) limitBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil {
 			max := int64(MaxBodyBytes)
+			unlimited := false
 			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/uploads/") {
 				max = MaxChunkBytes + 1024
+			} else if r.Method == http.MethodPost && r.URL.Path == "/api/labs/import" {
+				// Lab zip içe aktarma: sınır yükleme sınırıdır (0 = sınırsız).
+				if s.o.MaxUploadBytes > 0 {
+					max = s.o.MaxUploadBytes
+				} else {
+					unlimited = true
+				}
 			}
-			r.Body = http.MaxBytesReader(w, r.Body, max)
+			if !unlimited {
+				r.Body = http.MaxBytesReader(w, r.Body, max)
+			}
 		}
 		next.ServeHTTP(w, r)
 	})

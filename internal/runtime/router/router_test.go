@@ -168,3 +168,177 @@ func TestNew(t *testing.T) {
 		t.Errorf("aynı nesne serbest: %v", err)
 	}
 }
+
+// ext fake runtime'a isteğe bağlı genişletme arayüzlerini ekler ve çağrıları kaydeder.
+type ext struct {
+	*fake.Runtime
+	calls   []string
+	infos   []rt.PersistInfo
+	resetEr error
+}
+
+func (e *ext) Release(ctx context.Context, h rt.Handle) error {
+	e.calls = append(e.calls, "Release:"+h.NodeID)
+	return nil
+}
+func (e *ext) ResetNode(ctx context.Context, l, n string) error {
+	e.calls = append(e.calls, "Reset:"+l+"/"+n)
+	return e.resetEr
+}
+func (e *ext) PurgeLab(ctx context.Context, l string) error {
+	e.calls = append(e.calls, "Purge:"+l)
+	return nil
+}
+func (e *ext) Persisted(ctx context.Context, l string) ([]rt.PersistInfo, error) {
+	return e.infos, nil
+}
+func (e *ext) Snapshots(ctx context.Context, l, n string) ([]rt.Snapshot, error) {
+	return []rt.Snapshot{{Name: "s1"}}, nil
+}
+func (e *ext) TakeSnapshot(ctx context.Context, l, n, name string) error {
+	e.calls = append(e.calls, "Take:"+name)
+	return nil
+}
+func (e *ext) RevertSnapshot(ctx context.Context, l, n, name string) error {
+	e.calls = append(e.calls, "Revert:"+name)
+	return nil
+}
+func (e *ext) DeleteSnapshot(ctx context.Context, l, n, name string) error {
+	e.calls = append(e.calls, "Delete:"+name)
+	return nil
+}
+func (e *ext) ExportDisk(ctx context.Context, l, n string) (string, string, func(), error) {
+	return "/d.qcow2", "/b.qcow2", nil, nil
+}
+func (e *ext) ImportDisk(ctx context.Context, l, n, src, b string) error {
+	e.calls = append(e.calls, "Import:"+src)
+	return nil
+}
+
+func setupExt(t *testing.T) (*Router, *fake.Runtime, *ext) {
+	t.Helper()
+	d := fake.New(fake.WithName("docker"))
+	q := &ext{Runtime: fake.New(fake.WithName("qemu"), fake.WithKinds(model.KindVM))}
+	r, err := New(map[model.NodeKind]rt.Runtime{model.KindPC: d, model.KindRouter: d, model.KindVM: q})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, d, q
+}
+
+func TestExtensionsFallbacks(t *testing.T) {
+	ctx := context.Background()
+	// Hiçbir runtime genişletme uygulamıyor (plain arayüzleri gizler).
+	d := fake.New(fake.WithName("docker"))
+	q := fake.New(fake.WithName("qemu"), fake.WithKinds(model.KindVM))
+	r, err := New(map[model.NodeKind]rt.Runtime{model.KindPC: plain{d}, model.KindVM: plain{q}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hp, _ := r.Create(ctx, rt.NodeSpec{LabID: "l", NodeID: "pc1", Kind: model.KindPC})
+	hv, _ := r.Create(ctx, vmSpec("l", "vm1"))
+	if err := r.Release(ctx, hp); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.CallsTo("Remove")) != 1 {
+		t.Error("Release, Remove'a düşmedi")
+	}
+	if _, err := r.Usage(ctx, hv); !errors.Is(err, rt.ErrUnsupported) {
+		t.Errorf("Usage: %v", err)
+	}
+	if err := r.ResetNode(ctx, "l", "vm1"); err != nil {
+		t.Error(err)
+	}
+	if err := r.PurgeLab(ctx, "l"); err != nil {
+		t.Error(err)
+	}
+	if infos, err := r.Persisted(ctx, "l"); err != nil || len(infos) != 0 {
+		t.Errorf("Persisted: %v %v", infos, err)
+	}
+	if _, err := r.Snapshots(ctx, "l", "vm1"); !errors.Is(err, rt.ErrUnsupported) {
+		t.Errorf("Snapshots: %v", err)
+	}
+	if err := r.TakeSnapshot(ctx, "l", "vm1", "a"); !errors.Is(err, rt.ErrUnsupported) {
+		t.Errorf("TakeSnapshot: %v", err)
+	}
+	if err := r.RevertSnapshot(ctx, "l", "vm1", "a"); !errors.Is(err, rt.ErrUnsupported) {
+		t.Errorf("RevertSnapshot: %v", err)
+	}
+	if err := r.DeleteSnapshot(ctx, "l", "vm1", "a"); !errors.Is(err, rt.ErrUnsupported) {
+		t.Errorf("DeleteSnapshot: %v", err)
+	}
+	if _, _, _, err := r.ExportDisk(ctx, "l", "vm1"); !errors.Is(err, rt.ErrUnsupported) {
+		t.Errorf("ExportDisk: %v", err)
+	}
+	if err := r.ImportDisk(ctx, "l", "vm1", "/s", ""); !errors.Is(err, rt.ErrUnsupported) {
+		t.Errorf("ImportDisk: %v", err)
+	}
+	_ = q
+}
+
+func TestExtensionsDispatch(t *testing.T) {
+	ctx := context.Background()
+	r, d, q := setupExt(t)
+	hp, _ := r.Create(ctx, rt.NodeSpec{LabID: "l", NodeID: "pc1", Kind: model.KindPC})
+	hv, _ := r.Create(ctx, vmSpec("l", "vm1"))
+
+	// Usage: pick(h).
+	d.SetUsage(hp, rt.Usage{CPUNanos: 5, RSSBytes: 7})
+	if u, err := r.Usage(ctx, hp); err != nil || u.CPUNanos != 5 || u.RSSBytes != 7 {
+		t.Errorf("Usage: %+v %v", u, err)
+	}
+
+	// Release: Persister'a gider (Remove çağrılmaz); uygulamayan docker Remove'a düşer.
+	if err := r.Release(ctx, hv); err != nil {
+		t.Fatal(err)
+	}
+	if len(q.CallsTo("Remove")) != 0 || len(q.calls) != 1 || q.calls[0] != "Release:vm1" {
+		t.Errorf("vm Release: %v", q.calls)
+	}
+	if err := r.Release(ctx, hp); err != nil || len(d.CallsTo("Remove")) != 1 {
+		t.Errorf("pc Release: %v", err)
+	}
+
+	// ResetNode / PurgeLab / Persisted.
+	q.calls = nil
+	if err := r.ResetNode(ctx, "l", "vm1"); err != nil {
+		t.Error(err)
+	}
+	if err := r.PurgeLab(ctx, "l"); err != nil {
+		t.Error(err)
+	}
+	if len(q.calls) != 2 || q.calls[0] != "Reset:l/vm1" || q.calls[1] != "Purge:l" {
+		t.Errorf("dağıtım: %v", q.calls)
+	}
+	q.resetEr = rt.ErrBusy
+	if err := r.ResetNode(ctx, "l", "vm1"); !errors.Is(err, rt.ErrBusy) {
+		t.Errorf("ErrBusy iletilmedi: %v", err)
+	}
+	q.infos = []rt.PersistInfo{{NodeID: "vm1", SizeBytes: 9}, {NodeID: "vm2", Runtime: "x"}}
+	infos, err := r.Persisted(ctx, "l")
+	if err != nil || len(infos) != 2 || infos[0].Runtime != "qemu" || infos[1].Runtime != "x" {
+		t.Errorf("Persisted: %+v %v", infos, err)
+	}
+
+	// Snapshot ve disk: byKind[vm].
+	q.calls = nil
+	if ss, err := r.Snapshots(ctx, "l", "vm1"); err != nil || len(ss) != 1 {
+		t.Errorf("Snapshots: %v %v", ss, err)
+	}
+	_ = r.TakeSnapshot(ctx, "l", "vm1", "a")
+	_ = r.RevertSnapshot(ctx, "l", "vm1", "a")
+	_ = r.DeleteSnapshot(ctx, "l", "vm1", "a")
+	if p, b, _, err := r.ExportDisk(ctx, "l", "vm1"); err != nil || p != "/d.qcow2" || b != "/b.qcow2" {
+		t.Errorf("ExportDisk: %v %v %v", p, b, err)
+	}
+	_ = r.ImportDisk(ctx, "l", "vm1", "/s", "")
+	want := []string{"Take:a", "Revert:a", "Delete:a", "Import:/s"}
+	if len(q.calls) != len(want) {
+		t.Fatalf("çağrılar: %v", q.calls)
+	}
+	for i := range want {
+		if q.calls[i] != want[i] {
+			t.Errorf("çağrı %d = %s, want %s", i, q.calls[i], want[i])
+		}
+	}
+}

@@ -59,6 +59,9 @@ type entry struct {
 	state LabState   // Manager.mu ile korunur
 	inets []io.Closer
 	mgmt  io.Closer // vm yönetim ağı (yoksa nil)
+	// topo ve namer son deploy'dan kalır (Manager.mu ile korunur); deploy öncesi nil.
+	topo  *model.Topology
+	namer *netplumb.Namer
 	// vm hazır olma izleyicileri (watchCancel Manager.mu ile korunur).
 	watchCancel context.CancelFunc
 	watchWG     sync.WaitGroup
@@ -234,6 +237,9 @@ type endpointInfo struct {
 
 func (m *Manager) deploy(ctx context.Context, e *entry, topo *model.Topology) error {
 	namer := netplumb.NewNamer(topo.ID)
+	m.mu.Lock()
+	e.topo, e.namer = topo, namer
+	m.mu.Unlock()
 	nodes := map[string]*model.Node{}
 	for i := range topo.Nodes {
 		nodes[topo.Nodes[i].ID] = &topo.Nodes[i]
@@ -334,12 +340,17 @@ func (m *Manager) deploy(ctx context.Context, e *entry, topo *model.Topology) er
 	}
 
 	m.logStep(topo.ID, "linkler hazır", t0, "adet", len(topo.Links))
+	m.applyImpairs(e, topo)
 
 	// 6. IP, yönlendirme, DHCP (düğümler paralel).
 	t0 = time.Now()
 	err = m.configureDevices(ctx, e, topo, linked)
 	m.logStep(topo.ID, "IP/DHCP ayarları bitti", t0)
-	return err
+	if err != nil {
+		return err
+	}
+	m.applyDay0(ctx, e, topo)
+	return nil
 }
 
 func (m *Manager) startDevices(ctx context.Context, e *entry, topo *model.Topology, plan *vmPlan) error {
@@ -628,7 +639,7 @@ func (m *Manager) destroyLocked(ctx context.Context, e *entry, labID string, qui
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := m.rt.Remove(ctx, h); err != nil {
+			if err := m.releaseNode(ctx, h); err != nil {
 				emu.Lock()
 				errs = append(errs, fmt.Errorf("düğüm %s kaldırılamadı: %w", h.NodeID, err))
 				emu.Unlock()
@@ -653,6 +664,9 @@ func (m *Manager) destroyLocked(ctx context.Context, e *entry, labID string, qui
 	}
 
 	err := errors.Join(errs...)
+	m.mu.Lock()
+	e.topo, e.namer = nil, nil
+	m.mu.Unlock()
 	if prevStatus == "" && err == nil {
 		return nil // hiç deploy edilmemiş lab: görünür duruma sokma
 	}
@@ -728,7 +742,7 @@ func (m *Manager) Cleanup(ctx context.Context) error {
 		if p != "" {
 			prefixes[p] = true
 		}
-		if err := m.rt.Remove(ctx, h); err != nil {
+		if err := m.releaseNode(ctx, h); err != nil {
 			errs = append(errs, fmt.Errorf("düğüm %s kaldırılamadı: %w", h.ID, err))
 		}
 	}

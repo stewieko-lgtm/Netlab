@@ -26,6 +26,10 @@ var (
 	_ rt.InterfaceBinder = (*Router)(nil)
 	_ rt.ReadyWaiter     = (*Router)(nil)
 	_ rt.VNCDialer       = (*Router)(nil)
+	_ rt.Persister       = (*Router)(nil)
+	_ rt.Snapshotter     = (*Router)(nil)
+	_ rt.UsageProber     = (*Router)(nil)
+	_ rt.DiskPorter      = (*Router)(nil)
 )
 
 // New byKind eşlemesinden bir Router kurar. En az bir runtime gerekir; aynı
@@ -200,4 +204,146 @@ func (r *Router) DialVNC(ctx context.Context, h rt.Handle) (net.Conn, error) {
 		return d.DialVNC(ctx, h)
 	}
 	return nil, rt.ErrUnsupported
+}
+
+// Release altta yatan runtime Persister ise ona iletir; değilse Remove'a düşer.
+func (r *Router) Release(ctx context.Context, h rt.Handle) error {
+	x, err := r.pick(h)
+	if err != nil {
+		return err
+	}
+	if p, ok := x.(rt.Persister); ok {
+		return p.Release(ctx, h)
+	}
+	return x.Remove(ctx, h)
+}
+
+// persisters Persister uygulayan tüm runtime'ları ada göre sıralı döner.
+func (r *Router) persisters() []namedPersister {
+	var out []namedPersister
+	for _, n := range r.names {
+		if p, ok := r.byName[n].(rt.Persister); ok {
+			out = append(out, namedPersister{n, p})
+		}
+	}
+	return out
+}
+
+type namedPersister struct {
+	name string
+	p    rt.Persister
+}
+
+// ResetNode tüm Persister'lara dağıtılır. Hiçbiri uygulamıyorsa no-op'tur.
+func (r *Router) ResetNode(ctx context.Context, labID, nodeID string) error {
+	var errs []error
+	for _, np := range r.persisters() {
+		if err := np.p.ResetNode(ctx, labID, nodeID); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", np.name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// PurgeLab tüm Persister'lara dağıtılır. Hiçbiri uygulamıyorsa no-op'tur.
+func (r *Router) PurgeLab(ctx context.Context, labID string) error {
+	var errs []error
+	for _, np := range r.persisters() {
+		if err := np.p.PurgeLab(ctx, labID); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", np.name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Persisted tüm Persister'ların sonuçlarını birleştirir (Runtime boşsa runtime adı doldurulur).
+func (r *Router) Persisted(ctx context.Context, labID string) ([]rt.PersistInfo, error) {
+	out := []rt.PersistInfo{}
+	for _, np := range r.persisters() {
+		infos, err := np.p.Persisted(ctx, labID)
+		if err != nil {
+			return nil, fmt.Errorf("router: %s: %w", np.name, err)
+		}
+		for _, i := range infos {
+			if i.Runtime == "" {
+				i.Runtime = np.name
+			}
+			out = append(out, i)
+		}
+	}
+	return out, nil
+}
+
+// Usage altta yatan runtime UsageProber ise iletir, yoksa ErrUnsupported döner.
+func (r *Router) Usage(ctx context.Context, h rt.Handle) (rt.Usage, error) {
+	x, err := r.pick(h)
+	if err != nil {
+		return rt.Usage{}, err
+	}
+	if u, ok := x.(rt.UsageProber); ok {
+		return u.Usage(ctx, h)
+	}
+	return rt.Usage{}, rt.ErrUnsupported
+}
+
+func (r *Router) vmSnapshotter() (rt.Snapshotter, error) {
+	if s, ok := r.byKind[model.KindVM].(rt.Snapshotter); ok {
+		return s, nil
+	}
+	return nil, rt.ErrUnsupported
+}
+
+func (r *Router) Snapshots(ctx context.Context, lab, node string) ([]rt.Snapshot, error) {
+	s, err := r.vmSnapshotter()
+	if err != nil {
+		return nil, err
+	}
+	return s.Snapshots(ctx, lab, node)
+}
+
+func (r *Router) TakeSnapshot(ctx context.Context, lab, node, name string) error {
+	s, err := r.vmSnapshotter()
+	if err != nil {
+		return err
+	}
+	return s.TakeSnapshot(ctx, lab, node, name)
+}
+
+func (r *Router) RevertSnapshot(ctx context.Context, lab, node, name string) error {
+	s, err := r.vmSnapshotter()
+	if err != nil {
+		return err
+	}
+	return s.RevertSnapshot(ctx, lab, node, name)
+}
+
+func (r *Router) DeleteSnapshot(ctx context.Context, lab, node, name string) error {
+	s, err := r.vmSnapshotter()
+	if err != nil {
+		return err
+	}
+	return s.DeleteSnapshot(ctx, lab, node, name)
+}
+
+func (r *Router) vmDiskPorter() (rt.DiskPorter, error) {
+	if d, ok := r.byKind[model.KindVM].(rt.DiskPorter); ok {
+		return d, nil
+	}
+	return nil, rt.ErrUnsupported
+}
+
+func (r *Router) ExportDisk(ctx context.Context, lab, node string) (string, string, func(), error) {
+	d, err := r.vmDiskPorter()
+	if err != nil {
+		return "", "", nil, err
+	}
+	return d.ExportDisk(ctx, lab, node)
+}
+
+func (r *Router) ImportDisk(ctx context.Context, lab, node, src, backingPath string) error {
+	d, err := r.vmDiskPorter()
+	if err != nil {
+		return err
+	}
+	return d.ImportDisk(ctx, lab, node, src, backingPath)
 }

@@ -37,7 +37,64 @@ type Node struct {
 	Y          float64           `json:"y"`
 	Interfaces []Interface       `json:"interfaces"`
 	Config     map[string]string `json:"config,omitempty"`
+	Day0       string            `json:"day0,omitempty"` // ilk yapılandırma metni (≤ MaxDay0Bytes)
 }
+
+// MaxDay0Bytes Node.Day0 üst sınırıdır (64 KiB).
+const MaxDay0Bytes = 64 << 10
+
+// Impairment bir linkin gecikme/kayıp/hız bozulmasıdır (her iki uç egress'i).
+type Impairment struct {
+	DelayMs  int     `json:"delayMs"`
+	JitterMs int     `json:"jitterMs"`
+	LossPct  float64 `json:"lossPct"`
+	RateMbit float64 `json:"rateMbit"` // 0 = sınırsız
+}
+
+// Validate sınırları denetler.
+func (i Impairment) Validate() error {
+	var errs []error
+	if i.DelayMs < 0 || i.DelayMs > 60000 {
+		errs = append(errs, fmt.Errorf("gecikme %d ms sınır dışı (0-60000)", i.DelayMs))
+	}
+	if i.JitterMs < 0 || i.JitterMs > 10000 {
+		errs = append(errs, fmt.Errorf("jitter %d ms sınır dışı (0-10000)", i.JitterMs))
+	}
+	if !(i.LossPct >= 0 && i.LossPct <= 100) { // NaN de reddedilir
+		errs = append(errs, fmt.Errorf("kayıp %v%% sınır dışı (0-100)", i.LossPct))
+	}
+	if !(i.RateMbit >= 0 && i.RateMbit <= 100000) {
+		errs = append(errs, fmt.Errorf("hız %v Mbit sınır dışı (0-100000)", i.RateMbit))
+	}
+	return errors.Join(errs...)
+}
+
+// Annotation tuvaldeki serbest not/şekildir.
+type Annotation struct {
+	ID       string   `json:"id"`
+	Kind     string   `json:"kind"` // "text" | "rect" | "ellipse"
+	X        float64  `json:"x"`
+	Y        float64  `json:"y"`
+	W        float64  `json:"w"`
+	H        float64  `json:"h"`
+	Text     string   `json:"text,omitempty"`
+	Color    string   `json:"color,omitempty"`    // #rrggbb
+	Opacity  *float64 `json:"opacity,omitempty"`  // nil = varsayılan 1; bkz. EffectiveOpacity
+	FontSize int      `json:"fontSize,omitempty"` // 0 = varsayılan, yoksa 8-96
+	Z        int      `json:"z"`
+}
+
+// EffectiveOpacity opaklığı döner; belirtilmemişse (nil) 1.
+func (a Annotation) EffectiveOpacity() float64 {
+	if a.Opacity == nil {
+		return 1
+	}
+	return *a.Opacity
+}
+
+const maxAnnotationText = 2000
+
+var colorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 // Endpoint bir link ucudur.
 type Endpoint struct {
@@ -47,20 +104,23 @@ type Endpoint struct {
 
 // Link iki uç arasındaki kablodur.
 type Link struct {
-	ID string   `json:"id"`
-	A  Endpoint `json:"a"`
-	B  Endpoint `json:"b"`
+	ID     string      `json:"id"`
+	A      Endpoint    `json:"a"`
+	B      Endpoint    `json:"b"`
+	Impair *Impairment `json:"impair,omitempty"`
 }
 
 // Topology bir laboratuvar topolojisidir.
 type Topology struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Version   int       `json:"version"`
-	Nodes     []Node    `json:"nodes"`
-	Links     []Link    `json:"links"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Version int    `json:"version"`
+	Nodes   []Node `json:"nodes"`
+	Links   []Link `json:"links"`
+	// Annotations tuval notları/şekilleridir.
+	Annotations []Annotation `json:"annotations,omitempty"`
+	CreatedAt   time.Time    `json:"createdAt"`
+	UpdatedAt   time.Time    `json:"updatedAt"`
 }
 
 // Normalize nil dilimleri boş dilime çevirir; JSON'da null yerine [] çıkar.
@@ -151,6 +211,9 @@ func (t *Topology) Validate() error {
 		} else {
 			names[n.Name] = n.ID
 		}
+		if len(n.Day0) > MaxDay0Bytes {
+			add("düğüm %q: day0 metni %d bayt; en fazla %d bayt olabilir", n.ID, len(n.Day0), MaxDay0Bytes)
+		}
 		if !validKind(n.Kind) {
 			add("düğüm %q: bilinmeyen tür %q", n.ID, n.Kind)
 		}
@@ -192,6 +255,11 @@ func (t *Topology) Validate() error {
 			add("link kimliği %q birden fazla linkte kullanılıyor", l.ID)
 		}
 		linkIDs[l.ID] = true
+		if l.Impair != nil {
+			if err := l.Impair.Validate(); err != nil {
+				add("link %q: impair geçersiz: %v", l.ID, err)
+			}
+		}
 
 		// Not: aynı düğümün iki farklı arayüzü arasındaki link (loopback kablo)
 		// bilinçli olarak serbesttir; yalnızca aynı uç kendisine bağlanamaz.
@@ -225,6 +293,34 @@ func (t *Topology) Validate() error {
 		if c := inetLinks[n.ID]; c > 1 && n.Kind == KindInternet {
 			add("internet düğümü %q en fazla 1 linke bağlanabilir, %d link var", n.ID, c)
 			inetLinks[n.ID] = 0
+		}
+	}
+
+	annIDs := map[string]bool{}
+	for _, a := range t.Annotations {
+		if !ValidID(a.ID) {
+			add("not kimliği %q geçersiz: küçük harf, rakam ve '-' içeren 1-15 karakter olmalı", a.ID)
+		}
+		if annIDs[a.ID] {
+			add("not kimliği %q birden fazla notta kullanılıyor", a.ID)
+		}
+		annIDs[a.ID] = true
+		switch a.Kind {
+		case "text", "rect", "ellipse":
+		default:
+			add("not %q: bilinmeyen tür %q (text, rect veya ellipse olmalı)", a.ID, a.Kind)
+		}
+		if len(a.Text) > maxAnnotationText {
+			add("not %q: metin %d bayt; en fazla %d olabilir", a.ID, len(a.Text), maxAnnotationText)
+		}
+		if a.Color != "" && !colorRe.MatchString(a.Color) {
+			add("not %q: renk %q geçersiz (#rrggbb olmalı)", a.ID, a.Color)
+		}
+		if a.Opacity != nil && !(*a.Opacity >= 0 && *a.Opacity <= 1) {
+			add("not %q: opaklık %v sınır dışı (0-1)", a.ID, *a.Opacity)
+		}
+		if a.FontSize != 0 && (a.FontSize < 8 || a.FontSize > 96) {
+			add("not %q: yazı boyutu %d geçersiz (0 veya 8-96)", a.ID, a.FontSize)
 		}
 	}
 

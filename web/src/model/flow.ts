@@ -1,5 +1,5 @@
 import type { Edge, Node } from '@xyflow/react'
-import type { ApiInterface, Kind } from '../api/types'
+import type { ApiInterface, Impairment, Kind } from '../api/types'
 
 export interface DeviceData extends Record<string, unknown> {
   name: string
@@ -8,11 +8,13 @@ export interface DeviceData extends Record<string, unknown> {
   image?: string
   interfaces: ApiInterface[]
   config: Record<string, string>
+  day0?: string
 }
 
 export interface CableData extends Record<string, unknown> {
   aIf: string
   bIf: string
+  impair?: Impairment
 }
 
 export type DeviceNode = Node<DeviceData, 'device'>

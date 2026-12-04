@@ -9,7 +9,7 @@ import { findVmType } from './model/vm'
 const toast = (text: string, kind: 'error' | 'info' = 'error') => useUi.getState().showToast(text, kind)
 
 function content(t: Topology): string {
-  return JSON.stringify({ n: t.name, nodes: t.nodes, links: t.links })
+  return JSON.stringify({ n: t.name, nodes: t.nodes, links: t.links, annotations: t.annotations })
 }
 
 /** Topolojiyi kaydeder (PUT, sürüm denetimli). Başarılıysa true. */

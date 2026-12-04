@@ -1,4 +1,20 @@
-import type { DeviceType, Image, LabState, LabSummary, Topology } from './types'
+import type {
+  Capture,
+  Day0Skeleton,
+  DeviceType,
+  Image,
+  ImpairResult,
+  Impairment,
+  ImportResult,
+  LabState,
+  LabSummary,
+  NodeAction,
+  NodeActionResult,
+  PersistInfo,
+  Snapshot,
+  SystemInfo,
+  Topology,
+} from './types'
 
 export class ApiError extends Error {
   status: number
@@ -22,8 +38,9 @@ async function request<T>(method: string, path: string, body?: unknown, auth = t
     res = await fetch(path, {
       method,
       credentials: 'same-origin',
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers:
+        body === undefined ? undefined : { 'Content-Type': body instanceof Blob ? 'application/zip' : 'application/json' },
+      body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body),
     })
   } catch {
     throw new ApiError(0, 'Sunucuya ulaşılamıyor.')
@@ -41,6 +58,10 @@ async function request<T>(method: string, path: string, body?: unknown, auth = t
   }
   return data as T
 }
+
+const enc = encodeURIComponent
+const labPath = (id: string) => `/api/labs/${enc(id)}`
+const wsBase = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`
 
 export const api = {
   me: () => request<{ authenticated: boolean }>('GET', '/api/me', undefined, false),
@@ -61,4 +82,40 @@ export const api = {
   openWeb: (id: string, node: string) =>
     request<{ port: number; scheme: 'https' | 'http' }>('POST', `/api/labs/${encodeURIComponent(id)}/nodes/${encodeURIComponent(node)}/web`),
   state: (id: string) => request<LabState>('GET', `/api/labs/${encodeURIComponent(id)}/state`),
+  // Aşama 3 (backend henüz 501 dönebilir; hatalar ApiError olarak fırlatılır).
+  getDisks: (lab: string) => request<{ nodes: PersistInfo[] }>('GET', `${labPath(lab)}/disks`).then((r) => r.nodes ?? []),
+  resetNode: (lab: string, node: string) => request<{ ok: boolean }>('POST', `${labPath(lab)}/nodes/${enc(node)}/reset`),
+  resetLab: (lab: string) => request<{ ok: boolean }>('POST', `${labPath(lab)}/reset`),
+  getDay0Skeleton: (kind: string, template = '') =>
+    request<Day0Skeleton>('GET', `/api/day0/skeleton?kind=${enc(kind)}&template=${enc(template)}`),
+  listSnapshots: (lab: string, node: string) =>
+    request<{ snapshots: Snapshot[] }>('GET', `${labPath(lab)}/nodes/${enc(node)}/snapshots`).then((r) => r.snapshots ?? []),
+  takeSnapshot: (lab: string, node: string, name: string) =>
+    request<Snapshot>('POST', `${labPath(lab)}/nodes/${enc(node)}/snapshots`, { name }),
+  revertSnapshot: (lab: string, node: string, snap: string) =>
+    request<{ ok: boolean }>('POST', `${labPath(lab)}/nodes/${enc(node)}/snapshots/${enc(snap)}/revert`),
+  deleteSnapshot: (lab: string, node: string, snap: string) =>
+    request<{ ok: boolean }>('DELETE', `${labPath(lab)}/nodes/${enc(node)}/snapshots/${enc(snap)}`),
+  nodeActions: (lab: string, action: NodeAction, nodes: string[]) =>
+    request<NodeActionResult>('POST', `${labPath(lab)}/nodes/actions`, { action, nodes }),
+  startCapture: (lab: string, link: string, opts: { maxBytes?: number; maxSeconds?: number; end?: 'a' | 'b' | '' } = {}) =>
+    request<Capture>('POST', `${labPath(lab)}/links/${enc(link)}/captures`, opts),
+  listCaptures: (lab: string) =>
+    request<{ captures: Capture[] }>('GET', `${labPath(lab)}/captures`).then((r) => r.captures ?? []),
+  stopCapture: (lab: string, id: string) => request<Capture>('POST', `${labPath(lab)}/captures/${enc(id)}/stop`),
+  deleteCapture: (lab: string, id: string) => request<{ ok: boolean }>('DELETE', `${labPath(lab)}/captures/${enc(id)}`),
+  setLinkImpair: (lab: string, link: string, imp: Impairment) =>
+    request<ImpairResult>('PUT', `${labPath(lab)}/links/${enc(link)}/impair`, imp),
+  importLab: (file: File | Blob) => request<ImportResult>('POST', '/api/labs/import', file),
+  getSystem: (lab?: string) => request<SystemInfo>('GET', lab ? `/api/system?lab=${enc(lab)}` : '/api/system'),
 }
+
+/** pcap dosyasını indirme adresi. */
+export const captureUrl = (lab: string, id: string): string => `${labPath(lab)}/captures/${enc(id)}/pcap`
+/** Bağlantıdan canlı (chunked) pcap akışı adresi. */
+export const pcapStreamUrl = (lab: string, link: string, maxSeconds?: number): string =>
+  `${labPath(lab)}/links/${enc(link)}/pcap-stream${maxSeconds ? `?maxSeconds=${maxSeconds}` : ''}`
+/** Canlı yakalama paket akışı WebSocket adresi. */
+export const captureWsUrl = (lab: string, id: string): string => `${wsBase()}/ws/capture/${enc(lab)}/${enc(id)}`
+/** Lab dışa aktarma (zip) adresi. */
+export const exportLabUrl = (lab: string, disks = false): string => `${labPath(lab)}/export?disks=${disks ? 1 : 0}`

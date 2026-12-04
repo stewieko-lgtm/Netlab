@@ -3,6 +3,7 @@ package lab
 import (
 	"io"
 
+	"github.com/stewieko-lgtm/netlab/internal/model"
 	"github.com/stewieko-lgtm/netlab/internal/netplumb"
 	"github.com/vishvananda/netns"
 )
@@ -19,6 +20,10 @@ type Plumber interface {
 	SetAddr(ns, ifName, cidr string) error
 	SetDefaultRoute(ns, gw string) error
 	SetSysctl(ns, key, val string) error
+	// SetImpairment ns içindeki ifname arayüzünün egress'ine gecikme/kayıp/hız uygular.
+	SetImpairment(ns, ifname string, imp model.Impairment) error
+	// SetLinkUp ns içindeki arayüzü açar/kapatır.
+	SetLinkUp(ns, ifname string, up bool) error
 	// SetupInternet bridge'i, NAT'ı ve dnsmasq'ı kurar; Close hepsini geri alır.
 	SetupInternet(bridge, cidr, uplinkIf string) (io.Closer, error)
 	// SetupMgmt VM yönetim ağını kurar: SetupInternet gibi bridge+NAT+dnsmasq,
@@ -78,6 +83,14 @@ func (realPlumber) SetDefaultRoute(ns, gw string) error {
 
 func (realPlumber) SetSysctl(ns, key, val string) error {
 	return withNS(ns, func(n netns.NsHandle) error { return netplumb.SetSysctl(n, key, val) })
+}
+
+func (realPlumber) SetImpairment(ns, ifname string, imp model.Impairment) error {
+	return withNS(ns, func(n netns.NsHandle) error { return netplumb.SetImpairment(n, ifname, imp) })
+}
+
+func (realPlumber) SetLinkUp(ns, ifname string, up bool) error {
+	return withNS(ns, func(n netns.NsHandle) error { return netplumb.SetLinkUp(n, ifname, up) })
 }
 
 func (realPlumber) SetupInternet(bridge, cidr, uplinkIf string) (io.Closer, error) {

@@ -8,7 +8,8 @@ import (
 )
 
 // Attach Manager olaylarını dinler: lab "running" olunca t.Start, "stopped"
-// veya "error" olunca t.Stop çağırır. Attach anında zaten running olan
+// veya "error" olunca t.Stop çağırır; "lab.links" olayında çalışan lab için
+// t.Start ile yakalamayı yeniden başlatır. Attach anında zaten running olan
 // lab'lar da başlatılır. Dönen stop fonksiyonu izlemeyi bırakır ve
 // goroutine'in bitmesini bekler (başlatılmış dinleyicileri durdurmaz; bunun
 // için Tracer.Stop/Close kullanın). Start hataları t.LastError(labID) ile okunur.
@@ -32,6 +33,13 @@ func Attach(m *lab.Manager, t *Tracer) (stop func()) {
 			case ev, ok := <-ch:
 				if !ok {
 					return
+				}
+				if ev.Type == lab.EventLinksChanged {
+					// Link kümesi değişti: çalışan lab için yakalamayı yeniden başlat.
+					if st, ok := m.State(ev.LabID); ok && st.Status == lab.StatusRunning {
+						t.startRecord(ctx, st)
+					}
+					continue
 				}
 				if ev.Type != lab.EventLabStatus {
 					continue
