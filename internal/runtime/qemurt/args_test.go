@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,7 +20,7 @@ func TestBuildArgsKVMBasic(t *testing.T) {
 		SMBIOS: []string{"type=1,product=VM-VMX"}, ExtraArgs: []string{"-rtc", "base=utc"}}
 	got := BuildArgs(spec, testPaths(), "kvm")
 	want := []string{
-		"-name", "r1", "-machine", "pc,accel=kvm", "-cpu", "host", "-smp", "2", "-m", "1024",
+		"-name", "r1", "-machine", "pc,accel=kvm,mem-merge=on", "-cpu", "host", "-smp", "2", "-m", "1024",
 		"-smbios", "type=1,product=VM-VMX",
 		"-nodefaults", "-no-user-config", "-display", "none",
 		"-serial", "unix:/v/lab/r1/serial.sock,server=on,wait=off",
@@ -41,7 +42,7 @@ func TestBuildArgsTCGIDEISOVNCNics(t *testing.T) {
 	p := testPaths()
 	p.ISO = "/img/install.iso"
 	got := strings.Join(BuildArgs(spec, p, "tcg"), " ")
-	want := "-name r1 -machine q35,accel=tcg -cpu max -smp 1 -m 256 " +
+	want := "-name r1 -machine q35,accel=tcg,mem-merge=on -cpu max -smp 1 -m 256 " +
 		"-nodefaults -no-user-config -display none " +
 		"-serial unix:/v/lab/r1/serial.sock,server=on,wait=off " +
 		"-monitor unix:/v/lab/r1/mon.sock,server=on,wait=off -pidfile /v/lab/r1/qemu.pid " +
@@ -192,5 +193,17 @@ func TestBuildArgsDay0Media(t *testing.T) {
 		if strings.Contains(x, "day0") {
 			t.Errorf("medya yokken day0 argümanı: %q", x)
 		}
+	}
+}
+
+func TestBuildArgsStartPaused(t *testing.T) {
+	spec := &rt.VMSpec{CPUs: 1, RAMMB: 64, StartPaused: true}
+	got := BuildArgs(spec, testPaths(), "kvm")
+	if !slices.Contains(got, "-S") {
+		t.Fatalf("-S yok: %q", got)
+	}
+	spec.StartPaused = false
+	if slices.Contains(BuildArgs(spec, testPaths(), "kvm"), "-S") {
+		t.Fatal("StartPaused olmadan -S olmamalı")
 	}
 }

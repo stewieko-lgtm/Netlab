@@ -16,6 +16,7 @@ type Template struct {
 	Accept                            []string
 	Match                             *regexp.Regexp
 	CPUs, RAMMB                       int
+	MinRAMMB                          int // önerilen en az RAM (MB; 0 = yok); altında yalnızca uyarı verilir
 	DiskGB                            int
 	Machine, CPU, DiskBus, NICModel   string
 	NICs                              int

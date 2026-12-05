@@ -17,12 +17,13 @@ export interface RuntimeInfo {
   status: Status
   error: string
   nodes: Record<string, Status>
+  queuePos: Record<string, number>
   warnings: string[]
   traceError: string
   mgmt?: { subnet: string; gateway: string; hosts: Record<string, string> }
 }
 
-const emptyRuntime = (): RuntimeInfo => ({ status: 'stopped', error: '', nodes: {}, warnings: [], traceError: '' })
+const emptyRuntime = (): RuntimeInfo => ({ status: 'stopped', error: '', nodes: {}, queuePos: {}, warnings: [], traceError: '' })
 
 /** Çalışırken (ya da kurulurken) topoloji düzenlemesi kilitlidir. */
 export const isLocked = (s: Status): boolean => s === 'running' || s === 'deploying' || s === 'booting'
@@ -97,7 +98,7 @@ interface EditorState {
 
   applyLabState: (s: LabState) => void
   setLabStatus: (status: Status, message?: string) => void
-  setNodeStatus: (id: string, status: Status) => void
+  setNodeStatus: (id: string, status: Status, queuePos?: number) => void
   dismissWarnings: () => void
   toTopology: () => Topology | null
 }
@@ -338,11 +339,15 @@ export const useEditor = create<EditorState>((set, get) => ({
   applyLabState: (st) =>
     set((s) => {
       const nodes: Record<string, Status> = {}
-      for (const [id, ns] of Object.entries(st.nodes ?? {})) nodes[id] = ns.status
+      const queuePos: Record<string, number> = {}
+      for (const [id, ns] of Object.entries(st.nodes ?? {})) {
+        nodes[id] = ns.status
+        if (ns.status === 'queued' && ns.queuePos !== undefined) queuePos[id] = ns.queuePos
+      }
       const warnings = st.warnings ?? []
       const same = warnings.join('\n') === s.runtime.warnings.join('\n')
       return {
-        runtime: { status: st.status, error: st.error ?? '', nodes, warnings, traceError: st.trace?.error ?? '', mgmt: st.mgmt },
+        runtime: { status: st.status, error: st.error ?? '', nodes, queuePos, warnings, traceError: st.trace?.error ?? '', mgmt: st.mgmt },
         warningsDismissed: same ? s.warningsDismissed : false,
       }
     }),
@@ -354,10 +359,17 @@ export const useEditor = create<EditorState>((set, get) => ({
         status,
         error: status === 'error' ? (message ?? s.runtime.error) : status === 'stopped' ? '' : s.runtime.error,
         nodes: status === 'stopped' ? {} : s.runtime.nodes,
+        queuePos: status === 'stopped' ? {} : s.runtime.queuePos,
       },
     })),
 
-  setNodeStatus: (id, status) => set((s) => ({ runtime: { ...s.runtime, nodes: { ...s.runtime.nodes, [id]: status } } })),
+  setNodeStatus: (id, status, queuePos) =>
+    set((s) => {
+      const queue = { ...s.runtime.queuePos }
+      if (status === 'queued' && queuePos !== undefined) queue[id] = queuePos
+      else delete queue[id]
+      return { runtime: { ...s.runtime, nodes: { ...s.runtime.nodes, [id]: status }, queuePos: queue } }
+    }),
 
   dismissWarnings: () => set({ warningsDismissed: true }),
 

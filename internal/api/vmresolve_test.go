@@ -183,3 +183,25 @@ func TestResolveVMFirmwareReservedNICs(t *testing.T) {
 		t.Errorf("vjunos: %+v", spec)
 	}
 }
+
+func TestResolveVMCPULimitAndMinRAM(t *testing.T) {
+	e, lib := newImgEnv(t, 0)
+	uploadReady(t, e, lib, "a.qcow2", "vjunos-switch", "1")
+	res := NewVMResolver(templates.Catalog(), lib)
+	for cfg, want := range map[string]int{"": 0, "0": 0, "10": 10, "250": 250, "6400": 6400} {
+		spec, err := res("l", vmNode("vjunos-switch", map[string]string{"cpuLimitPct": cfg}))
+		if err != nil || spec.CPULimitPct != want {
+			t.Errorf("cpuLimitPct %q: %d %v", cfg, spec.CPULimitPct, err)
+		}
+	}
+	spec, err := res("l", vmNode("vjunos-switch", nil))
+	if err != nil || spec.CPULimitPct != 0 || spec.MinRAMMB != 5120 {
+		t.Fatalf("varsayılan: %+v %v", spec, err)
+	}
+	for _, v := range []string{"9", "6401", "-5", "x", "1.5"} {
+		_, err := res("l", vmNode("vjunos-switch", map[string]string{"cpuLimitPct": v}))
+		if err == nil || !strings.Contains(err.Error(), "cpuLimitPct") || !strings.Contains(err.Error(), "10–6400") {
+			t.Errorf("%q: hata %v", v, err)
+		}
+	}
+}

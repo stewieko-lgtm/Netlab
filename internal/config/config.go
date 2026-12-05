@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"os"
@@ -71,6 +72,29 @@ type VMConfig struct {
 	RAMCheck *bool `json:"ramCheck,omitempty"`
 	// MaxUploadGB imaj yükleme üst sınırı (varsayılan 64).
 	MaxUploadGB int `json:"maxUploadGB,omitempty"`
+	// RAMOvercommit RAM denetiminin aşırı tahsis çarpanıdır: 0 => 1.0; geçerli 1.0–4.0.
+	RAMOvercommit float64 `json:"ramOvercommit,omitempty"`
+	// BootConcurrency aynı anda açılabilecek VM sayısıdır: 0 => 3; -1 => sınırsız; 1..64.
+	BootConcurrency int `json:"bootConcurrency,omitempty"`
+}
+
+// OvercommitFactor RAM aşırı tahsis çarpanını döner (0 => 1.0).
+func (v VMConfig) OvercommitFactor() float64 {
+	if v.RAMOvercommit == 0 {
+		return 1.0
+	}
+	return v.RAMOvercommit
+}
+
+// BootLimit eşzamanlı VM açılış sınırını döner: 0 => 3, -1 => 0 (sınırsız), n => n.
+func (v VMConfig) BootLimit() int {
+	switch {
+	case v.BootConcurrency == 0:
+		return 3
+	case v.BootConcurrency < 0:
+		return 0
+	}
+	return v.BootConcurrency
 }
 
 // TCGAllowed KVM yokken TCG emülasyonuna izin verilip verilmediğini döner.
@@ -204,6 +228,12 @@ func (c Config) Validate() error {
 	}
 	if c.VM.MaxUploadGB < 0 {
 		return fmt.Errorf("vm.maxUploadGB negatif olamaz")
+	}
+	if r := c.VM.RAMOvercommit; math.IsNaN(r) || (r != 0 && (r < 1.0 || r > 4.0)) {
+		return fmt.Errorf("vm.ramOvercommit %v geçersiz: 0 (varsayılan) ya da 1.0–4.0 olmalı", r)
+	}
+	if b := c.VM.BootConcurrency; b < -1 || b > 64 {
+		return fmt.Errorf("vm.bootConcurrency %d geçersiz: -1 (sınırsız), 0 (varsayılan) ya da 1..64 olmalı", b)
 	}
 	return nil
 }

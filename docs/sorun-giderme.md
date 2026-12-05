@@ -89,8 +89,9 @@ bulunan diskte yer kalmamıştır (`df -h /var/lib/netlab`). Kullanılmayan imaj
 diski büyütün; yarım kalan yüklemeler zaman aşımıyla kendiliğinden temizlenir. Çalışan VM'lerin qcow2 katmanları da
 yer tutar.
 
-**RAM yetersiz hatası.** Deploy "yetersiz bellek" hatası verirse toplam VM RAM'i boş belleğin %90'ını aşıyordur.
-Düğüm RAM'ini Inspector'dan düşürün, başka lab'ları durdurun ya da sunucu RAM'ini artırın (`free -m`).
+**RAM yetersiz hatası.** Deploy "Yetersiz RAM" hatası verirse toplam VM RAM'i sınırı aşıyordur
+([Aşama 4 bölümü](#yetersiz-ram-mesajı)). Düğüm RAM'ini Inspector'dan düşürün, başka lab'ları durdurun ya da sunucu
+RAM'ini artırın (`free -m`).
 
 **Web arayüzü açılmıyor.** (1) VM tamamen açıldı mı (durum Çalışıyor)? (2) Inspector'da yönetim IP'si göründü mü?
 Cihazın web servisi açılış sonrası bir süre daha gecikebilir. (3) Sunucuda UFW varsa proxy portlarını açın:
@@ -140,6 +141,52 @@ dönün": yalnız disk snapshot'ına dönmek için VM durmuş olmalı. Aynı ad 
 Lab çalışırken tek bir düğümü durdurunca ona bağlı kablolar kurulu kalmaz; karşı uçtaki cihaz arayüzü "bağlantı yok"
 görür. Düğümü **Başlat**ınca kablolar otomatik yeniden kurulur. İki uç da durmuşsa ikisi birden başlayınca kurulur.
 Yakalama ve link bozma durmuş düğümün kablosunda çalışmaz.
+
+## Aşama 4 özellikleri (kaynak tasarrufu)
+
+### CPU tavanı uygulanamadı
+Lab uyarılarında "CPU tavanı uygulanamadı" benzeri bir ileti görürseniz düğümün **CPU tavanı (%)** ayarı etkisizdir;
+VM yine açılır. Nedenler:
+
+- NetLab `systemd` servisi olarak çalışmıyor (örn. elle `sudo netlab serve`). Tavan yalnızca `netlab.service` içinde çalışırken uygulanır.
+- Servis birimi eski: `Delegate=yes` yok. Denetleyin: `systemctl show netlab -p Delegate` (`Delegate=yes` olmalı).
+  Düzeltme: `sudo ./deploy/update.sh` (birimi yeniler) ya da `sudo systemctl daemon-reload && sudo systemctl restart netlab`.
+- cgroup v2 yok. Denetleyin: `stat -fc %T /sys/fs/cgroup` (`cgroup2fs` olmalı) ya da `ls /sys/fs/cgroup/cgroup.controllers`.
+  Ubuntu 24.04 varsayılanı cgroup v2'dir; eski çekirdek/ayarlarda `systemd.unified_cgroup_hierarchy=1` ile açılır.
+- `cpu` denetleyicisi kullanılamıyor (kapsayıcı/sanal ortam kısıtı). `sudo netlab doctor` ayrıntı verir.
+
+### KSM kapalı
+`sudo netlab doctor` "KSM kapalı" diyorsa ya da kaynak göstergesinde KSM satırı yoksa: `cat /sys/kernel/mm/ksm/run`
+(1 olmalı). `sudo ./deploy/install.sh` bellek ayarını kurar; `--no-memtune` ile kurduysanız yeniden çalıştırın. Elle:
+`systemctl status netlab-memtune`, `sudo systemctl enable --now netlab-memtune`. Sanal/konteyner ortamda
+`/sys/kernel/mm/ksm` yoksa servis hiç başlamaz; çekirdek KSM desteklemiyordur. KSM tasarrufu açıldıktan sonra
+dakikalar içinde yavaş yavaş artar.
+
+### zram yok / swap yok
+`sudo netlab doctor` "Swap yok: RAM aşırı tahsisinde OOM riski" ya da "zram swap yok" diyorsa: `swapon --show` ve `systemctl status zramswap`. `zram-tools` kurulamadıysa
+(paket deposu erişimi) `sudo apt install zram-tools` ile kurup `sudo ./deploy/install.sh` çalıştırın. Sistemde zaten bir
+`/dev/zram*` swap varsa NetLab ona dokunmaz. Kapatmak için kurulumu `--no-memtune` ile yapın.
+
+### "Yetersiz RAM" mesajı
+Mesaj biçimi: "Yetersiz RAM: X GB gerekli, Y GB boş (sınır Z GB = boş × 0,9 × aşırı tahsis f). <KSM notu> ..."
+Yani lab'ın istediği toplam RAM (X) sınırı (Z) aşıyor. Seçenekler:
+
+1. Düğüm RAM'lerini Inspector'dan düşürün (şablonun önerilen en azının altına inmeyin).
+2. Çalışan başka lab'ları durdurun (`free -m`).
+3. `/etc/netlab/config.json` içinde `"vm": {"ramOvercommit": 1.3}` gibi bir değer verin (1.0–4.0), sonra
+   `sudo systemctl restart netlab`. KSM ve zram açıksa güvenlidir; KSM tasarrufunu önce kaynak göstergesinden ölçün.
+   Aşırı tahsiste "OOM riski" uyarısı çıkabilir; 1.5 üstünde zram'sız çekirdek VM'leri öldürebilir.
+4. KSM notu "KSM kapalı" diyorsa önceki başlığa bakın.
+
+### VM "Sırada"da takılı kalıyor
+Sıralı açılışta aynı anda en çok 3 VM açılır ([kullanım, bölüm 23](kullanim.md#23-sıralı-vm-açılışı)). "Sırada (n)"
+beklemesi normaldir; sıradaki yer, öndeki VM hazır olunca açılır.
+
+- Önce öndeki "Açılıyor…" VM'lerin ilerleyip ilerlemediğine bakın (konsolu açın). Giriş istemi hiç gelmeyen VM yeri en
+  çok 10 dk tutar; ReadyRegex'i olmayan şablonlar (Junos Space, Cisco ISE, Windows) 60 sn tutar.
+- Kuyruktan çıkmak için bekleyen VM'i **Durdur** ya da **Yeniden başlat** yapabilirsiniz.
+- Daha fazla paralellik için `vm.bootConcurrency` değerini artırın (`-1` = sınırsız); disk/CPU boğulursa düşürün.
+- Sıradaki VM'de snapshot al/dön/sil 409 verir; açılana dek bekleyin.
 
 ## Lab başlamıyor
 

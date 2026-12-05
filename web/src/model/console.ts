@@ -2,7 +2,7 @@ import type { DeviceType } from '../api/types'
 
 export type ConsoleKind = 'serial' | 'vnc'
 
-/** Konsolu açılabilen türler (pc/router/vm; sunucu yalnızca booting/running için izin verir). */
+/** Konsolu açılabilen türler (pc/router/vm; sunucu vm için queued/booting/running, diğerleri için booting/running durumunda izin verir). */
 export function hasConsole(kind: string): boolean {
   return kind === 'pc' || kind === 'router' || kind === 'vm'
 }

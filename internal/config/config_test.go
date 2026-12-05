@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -113,6 +114,16 @@ func TestVMValidate(t *testing.T) {
 		{"webBind ipv6", VMConfig{WebBind: "::1"}, true},
 		{"webBind çöp", VMConfig{WebBind: "localhost"}, false},
 		{"negatif yükleme", VMConfig{MaxUploadGB: -1}, false},
+		{"overcommit 1.0", VMConfig{RAMOvercommit: 1.0}, true},
+		{"overcommit 4.0", VMConfig{RAMOvercommit: 4.0}, true},
+		{"overcommit 0.5", VMConfig{RAMOvercommit: 0.5}, false},
+		{"overcommit 4.1", VMConfig{RAMOvercommit: 4.1}, false},
+		{"overcommit negatif", VMConfig{RAMOvercommit: -1}, false},
+		{"overcommit NaN", VMConfig{RAMOvercommit: math.NaN()}, false},
+		{"boot -1", VMConfig{BootConcurrency: -1}, true},
+		{"boot 64", VMConfig{BootConcurrency: 64}, true},
+		{"boot -2", VMConfig{BootConcurrency: -2}, false},
+		{"boot 65", VMConfig{BootConcurrency: 65}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -122,5 +133,18 @@ func TestVMValidate(t *testing.T) {
 				t.Errorf("Validate() = %v, ok=%v bekleniyordu", err, tc.ok)
 			}
 		})
+	}
+}
+
+func TestOvercommitFactorAndBootLimit(t *testing.T) {
+	for in, want := range map[float64]float64{0: 1.0, 1.5: 1.5, 4: 4} {
+		if got := (VMConfig{RAMOvercommit: in}).OvercommitFactor(); got != want {
+			t.Errorf("OvercommitFactor(%v) = %v, want %v", in, got, want)
+		}
+	}
+	for in, want := range map[int]int{0: 3, -1: 0, 1: 1, 64: 64} {
+		if got := (VMConfig{BootConcurrency: in}).BootLimit(); got != want {
+			t.Errorf("BootLimit(%d) = %d, want %d", in, got, want)
+		}
 	}
 }

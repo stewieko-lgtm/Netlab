@@ -48,7 +48,16 @@ type Manager struct {
 	// New'den sonra, Deploy'dan önce atanmalıdır.
 	VM *VMSupport
 
+	// BootConcurrency aynı anda açılabilecek VM sayısıdır (tüm lab'lar için ortak);
+	// 0 = sınırsız (kuyruk yok). New'den sonra, Deploy'dan önce atanmalıdır.
+	BootConcurrency int
+
 	readyTimeout time.Duration // vm hazır olma beklemesi (0 ise vmReadyTimeout)
+
+	bootOnce    sync.Once
+	bootQ       *bootQueue
+	bootHold    time.Duration // ReadyRegex'siz şablonlarda kuyruk yerinin tutulma süresi (0 ise varsayılan)
+	bootSlotMax time.Duration // bir kuyruk yerinin en uzun tutulma süresi (0 ise varsayılan)
 
 	mu   sync.Mutex // labs haritası ve entry.state
 	labs map[string]*entry
@@ -142,6 +151,11 @@ func (m *Manager) emit(typ, labID, nodeID string, status Status, msg string) {
 	m.hub.Publish(Event{Type: typ, LabID: labID, NodeID: nodeID, Status: string(status), Message: msg, Time: time.Now()})
 }
 
+// emitNode düğüm durum olayını yayınlar; queued durumunda sıra konumunu da taşır.
+func (m *Manager) emitNode(labID, nodeID string, ns NodeState, msg string) {
+	m.hub.Publish(Event{Type: EventNodeStatus, LabID: labID, NodeID: nodeID, Status: string(ns.Status), Message: msg, QueuePos: ns.QueuePos, Time: time.Now()})
+}
+
 func (m *Manager) setLab(e *entry, st Status, errMsg string) {
 	m.mu.Lock()
 	e.state.Status = st
@@ -162,7 +176,7 @@ func (m *Manager) setNode(e *entry, nodeID string, f func(*NodeState)) {
 	if msg == "" {
 		msg = ns.Warning
 	}
-	m.emit(EventNodeStatus, id, nodeID, ns.Status, msg)
+	m.emitNode(id, nodeID, ns, msg)
 }
 
 // setNodeIfHandle setNode gibidir; ancak düğümün handle'ı hâlâ hid ise uygular
@@ -182,7 +196,7 @@ func (m *Manager) setNodeIfHandle(e *entry, nodeID, hid string, f func(*NodeStat
 	if msg == "" {
 		msg = ns.Warning
 	}
-	m.emit(EventNodeStatus, id, nodeID, ns.Status, msg)
+	m.emitNode(id, nodeID, ns, msg)
 	return true
 }
 
@@ -403,7 +417,7 @@ func (m *Manager) startDevices(ctx context.Context, e *entry, topo *model.Topolo
 }
 
 // startNode tek bir pc/router/vm düğümünü oluşturur, başlatır ve netns yolunu
-// durumuna yazar (vm için durum booting olur). Hata durumunda düğüm "error"
+// durumuna yazar (vm için durum booting, duraklatılmışsa queued olur). Hata durumunda düğüm "error"
 // olur ve "düğüm <id>: ..." biçiminde sarılmış hata döner. Handle, geri alma
 // için Create'ten hemen sonra durumda saklanır.
 func (m *Manager) startNode(ctx context.Context, e *entry, topo *model.Topology, n model.Node, spec *rt.VMSpec) error {
@@ -439,6 +453,9 @@ func (m *Manager) startNode(ctx context.Context, e *entry, topo *model.Topology,
 	st := StatusRunning
 	if n.Kind == model.KindVM {
 		st = StatusBooting // hazır olana kadar (bkz. watchVMs)
+		if spec != nil && spec.StartPaused {
+			st = StatusQueued // duraklatılmış başlatıldı; açılış sırası bekleniyor
+		}
 	}
 	m.setNode(e, n.ID, func(s *NodeState) { s.Status = st; s.NetnsPath = p })
 	m.logStep(topo.ID, "düğüm başlatıldı", tn, "dugum", n.ID)

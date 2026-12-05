@@ -22,6 +22,9 @@ type sysState struct {
 	once sync.Once
 	rd   *sysinfo.Reader
 
+	// Kök dizinler; boşsa /proc ve /sys (testte sahte dizin; ilk istekten önce ayarlanmalı).
+	procRoot, sysRoot string
+
 	mu   sync.Mutex
 	prev map[string]usageSample // labID/nodeID -> son örnek
 }
@@ -39,6 +42,24 @@ type systemLab struct {
 	Nodes []systemNode `json:"nodes"`
 }
 
+type systemKSM struct {
+	Enabled     bool   `json:"enabled"`
+	SharedBytes uint64 `json:"sharedBytes"`
+	SavedBytes  uint64 `json:"savedBytes"`
+}
+
+type systemSwap struct {
+	Total uint64 `json:"total"`
+	Free  uint64 `json:"free"`
+	Zram  bool   `json:"zram"`
+}
+
+type systemBoot struct {
+	Limit  int `json:"limit"`
+	Active int `json:"active"`
+	Queued int `json:"queued"`
+}
+
 type systemResponse struct {
 	CPU struct {
 		Pct   float64 `json:"pct"`
@@ -54,6 +75,9 @@ type systemResponse struct {
 		Total uint64 `json:"total"`
 		Free  uint64 `json:"free"`
 	} `json:"disk"`
+	KSM  *systemKSM  `json:"ksm,omitempty"`
+	Swap *systemSwap `json:"swap,omitempty"`
+	Boot systemBoot  `json:"boot"`
 	Load [3]float64  `json:"load"`
 	Labs []systemLab `json:"labs"`
 	Time time.Time   `json:"time"`
@@ -77,7 +101,13 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 		if s.o.Store != nil && s.o.Store.Dir != "" {
 			disk = s.o.Store.Dir // <DataDir>/labs; DataDir ile aynı dosya sistemi
 		}
-		st0.rd = sysinfo.New("", disk)
+		if st0.procRoot == "" {
+			st0.procRoot = "/proc"
+		}
+		if st0.sysRoot == "" {
+			st0.sysRoot = "/sys"
+		}
+		st0.rd = sysinfo.New(st0.procRoot, disk)
 		st0.prev = map[string]usageSample{}
 	})
 	var resp systemResponse
@@ -86,6 +116,15 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	resp.Mem.Total, resp.Mem.Used, resp.Mem.Avail = snap.MemTotal, snap.MemUsed, snap.MemAvail
 	resp.Disk.Path, resp.Disk.Total, resp.Disk.Free = snap.DiskPath, snap.DiskTot, snap.DiskFree
 	resp.Load = snap.Load
+	if k, err := sysinfo.ReadKSM(st0.sysRoot); err == nil {
+		resp.KSM = &systemKSM{Enabled: k.Enabled, SharedBytes: k.SharedBytes, SavedBytes: k.SavedBytes}
+	}
+	if sw, err := sysinfo.ReadSwap(st0.procRoot); err == nil {
+		resp.Swap = &systemSwap{Total: sw.Total, Free: sw.Free, Zram: sw.Zram}
+	}
+	if s.o.Manager != nil {
+		resp.Boot.Limit, resp.Boot.Active, resp.Boot.Queued = s.o.Manager.BootStats()
+	}
 	resp.Labs = []systemLab{}
 	resp.Time = s.now()
 	if id := r.URL.Query().Get("lab"); id != "" && s.o.Manager != nil {
@@ -101,7 +140,7 @@ func (s *Server) labUsage(ctx context.Context, st lab.LabState, now time.Time) s
 	out := systemLab{LabID: st.ID, Nodes: []systemNode{}}
 	ids := make([]string, 0, len(st.Nodes))
 	for id, n := range st.Nodes {
-		if n.Handle.ID != "" && (n.Status == lab.StatusRunning || n.Status == lab.StatusBooting) {
+		if n.Handle.ID != "" && (n.Status == lab.StatusRunning || n.Status == lab.StatusBooting || n.Status == lab.StatusQueued) {
 			ids = append(ids, id)
 		}
 	}

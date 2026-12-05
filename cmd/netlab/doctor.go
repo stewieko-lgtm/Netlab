@@ -376,6 +376,9 @@ func doctorChecks(e env, path string) []check {
 	// netem (link bozma: gecikme/kayıp); uyarı düzeyi
 	checkNetem(e, add)
 
+	// bellek ayarı (KSM/zram), cgroup v2 ve Delegate; uyarı düzeyi
+	checkMemtune(e, add, hasSystemd)
+
 	// imaj dizini boş alanı
 	dir := cfg.ImagesDir()
 	for dir != "/" && dir != "." {
@@ -427,6 +430,67 @@ func doctorChecks(e env, path string) []check {
 		}
 	}
 	return cs
+}
+
+// checkMemtune KSM, zram swap, cgroup v2 ve netlab.service Delegate ayarını denetler (yalnızca uyarı verir).
+func checkMemtune(e env, add func(level int, msg, fix string), hasSystemd bool) {
+	const installFix = "`sudo ./deploy/install.sh` (bellek ayarını yapar)"
+	readStr := func(p string) (string, bool) {
+		b, err := e.ReadFile(p)
+		if err != nil {
+			return "", false
+		}
+		return strings.TrimSpace(string(b)), true
+	}
+
+	// KSM
+	if run, ok := readStr("/sys/kernel/mm/ksm/run"); ok {
+		if run != "1" {
+			add(levelWarn, "KSM kapalı: aynı içerikli VM sayfaları birleştirilmez (RAM tasarrufu yok)", installFix)
+		} else if s, ok := readStr("/sys/kernel/mm/ksm/pages_sharing"); ok {
+			if n, err := strconv.ParseUint(s, 10, 64); err == nil {
+				gib := float64(n*uint64(os.Getpagesize())) / (1 << 30)
+				add(levelOK, fmt.Sprintf("KSM açık, tasarruf %.1f GiB — bilgi", gib), "")
+			}
+		} else {
+			add(levelOK, "KSM açık — bilgi", "")
+		}
+	}
+
+	// swap / zram
+	if b, err := e.ReadFile("/proc/swaps"); err == nil {
+		swaps, zram := 0, false
+		for i, ln := range strings.Split(string(b), "\n") {
+			f := strings.Fields(ln)
+			if i == 0 || len(f) == 0 { // başlık satırı
+				continue
+			}
+			swaps++
+			if strings.HasPrefix(f[0], "/dev/zram") {
+				zram = true
+			}
+		}
+		switch {
+		case swaps == 0:
+			add(levelWarn, "Swap yok: RAM aşırı tahsisinde OOM riski", installFix)
+		case !zram:
+			add(levelWarn, "zram swap yok: RAM aşırı tahsisinde sıkıştırılmış swap yardımcı olur", installFix)
+		default:
+			add(levelOK, "zram swap etkin", "")
+		}
+	}
+
+	// cgroup v2 + Delegate
+	if _, err := e.Stat("/sys/fs/cgroup/cgroup.controllers"); err != nil {
+		add(levelWarn, "cgroup v2 yok: CPU tavanı çalışmaz", "çekirdeği cgroup v2 (unified hierarchy) ile başlatın; Ubuntu 24.04 varsayılanı v2'dir")
+	} else {
+		add(levelOK, "cgroup v2 var", "")
+	}
+	if hasSystemd {
+		if out, err := e.Run("systemctl", "show", "netlab", "-p", "Delegate", "--value"); err == nil && strings.TrimSpace(out) == "no" {
+			add(levelWarn, "netlab.service Delegate=yes değil: CPU tavanı çalışmaz", "install.sh/update.sh ile birimi yenileyin (`sudo ./deploy/install.sh`)")
+		}
+	}
 }
 
 // checkNetem çekirdekte sch_netem desteğini denetler (yalnızca uyarı verir).

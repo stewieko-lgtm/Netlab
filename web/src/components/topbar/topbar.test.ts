@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { exportFileName, safeLabName } from './exportName'
-import { bytesToGiB, fmtGiB, fmtMiB, isHighUsage, labNodes, sortNodesByCpu } from './resourceFormat'
+import { bootText, bytesToGiB, fmtGiB, fmtKsm, fmtMiB, fmtSwap, isHighUsage, ksmBadge, labNodes, sortNodesByCpu } from './resourceFormat'
 import { createPoller } from './resourcePoller'
 import type { SystemInfo } from '../../api/types'
 
@@ -94,5 +94,27 @@ describe('createPoller', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(fetch).toHaveBeenCalledTimes(2)
     p.stop()
+  })
+})
+
+describe('KSM / swap / açılış metinleri', () => {
+  it('fmtKsm', () => {
+    expect(fmtKsm({ enabled: true, savedBytes: 2 * GIB, sharedBytes: 3 * GIB })).toBe('açık, tasarruf 2.0 GiB (paylaşılan 3.0 GiB)')
+    expect(fmtKsm({ enabled: false, savedBytes: 0, sharedBytes: 0 })).toBe('kapalı')
+  })
+  it('ksmBadge', () => {
+    expect(ksmBadge(undefined)).toBe('')
+    expect(ksmBadge({ enabled: true, savedBytes: 0, sharedBytes: 0 })).toBe('')
+    expect(ksmBadge({ enabled: false, savedBytes: GIB, sharedBytes: 0 })).toBe('')
+    expect(ksmBadge({ enabled: true, savedBytes: 1.5 * GIB, sharedBytes: 0 })).toBe(' · KSM −1.5 GiB')
+  })
+  it('fmtSwap', () => {
+    expect(fmtSwap({ total: 0, free: 0, zram: false })).toBe('yok')
+    expect(fmtSwap({ total: 4 * GIB, free: GIB, zram: true })).toBe('1.0/4.0 GiB boş (zram)')
+    expect(fmtSwap({ total: 4 * GIB, free: 4 * GIB, zram: false })).toBe('4.0/4.0 GiB boş')
+  })
+  it('bootText', () => {
+    expect(bootText({ limit: 0, active: 1, queued: 2 })).toBe('1 açılıyor, 2 sırada (sınır sınırsız)')
+    expect(bootText({ limit: 3, active: 3, queued: 0 })).toBe('3 açılıyor, 0 sırada (sınır 3)')
   })
 })

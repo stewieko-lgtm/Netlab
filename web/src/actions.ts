@@ -77,7 +77,7 @@ export function openConsoleFor(nodeId: string, type?: ConsoleKind): void {
   const n = st.nodes.find((x) => x.id === nodeId)
   if (!n || !hasConsole(n.data.kind)) return
   const s = st.runtime.nodes[nodeId]
-  const ok = n.data.kind === 'vm' ? st.runtime.status === 'running' || s === 'booting' || s === 'running' : st.runtime.status === 'running'
+  const ok = n.data.kind === 'vm' ? st.runtime.status === 'running' || s === 'queued' || s === 'booting' || s === 'running' : st.runtime.status === 'running'
   if (!ok) {
     toast('Konsol için lab çalışıyor olmalı; önce Başlat\'a basın.', 'info')
     return

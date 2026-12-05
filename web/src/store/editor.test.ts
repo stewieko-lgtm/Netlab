@@ -62,3 +62,19 @@ describe('editor store: aşama 3', () => {
     expect(useEditor.getState().meta?.version).toBe(5)
   })
 })
+
+describe('editor store: kuyruk (queued)', () => {
+  it('applyLabState queuePos doldurur', () => {
+    useEditor.getState().applyLabState({
+      id: 'x', status: 'booting', nodes: { a: { kind: 'vm', status: 'queued', queuePos: 2 }, b: { kind: 'vm', status: 'booting' } }, links: {}, warnings: [],
+    })
+    expect(useEditor.getState().runtime.queuePos).toEqual({ a: 2 })
+  })
+
+  it('setNodeStatus queued dışında kaydı siler', () => {
+    useEditor.getState().setNodeStatus('a', 'queued', 3)
+    expect(useEditor.getState().runtime.queuePos.a).toBe(3)
+    useEditor.getState().setNodeStatus('a', 'booting')
+    expect(useEditor.getState().runtime.queuePos).not.toHaveProperty('a')
+  })
+})

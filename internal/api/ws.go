@@ -286,7 +286,7 @@ func (s *Server) handleWSConsole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	isVM := ns.Kind == model.KindVM
-	statusOK := ns.Status == lab.StatusRunning || (isVM && ns.Status == lab.StatusBooting)
+	statusOK := ns.Status == lab.StatusRunning || (isVM && (ns.Status == lab.StatusBooting || ns.Status == lab.StatusQueued))
 	if !statusOK || ns.Handle.ID == "" ||
 		(ns.Kind != model.KindPC && ns.Kind != model.KindRouter && !isVM) {
 		writeError(w, http.StatusConflict, "Bu düğümün konsolu şu anda açılamaz (çalışan bir pc/router/vm olmalı).")

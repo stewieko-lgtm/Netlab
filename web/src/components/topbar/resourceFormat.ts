@@ -36,3 +36,28 @@ export function labNodes(s: SystemInfo, labId: string | undefined): NodeUsage[] 
   const lab = s.labs.find((l) => l.labId === labId)
   return lab ? sortNodesByCpu(lab.nodes) : []
 }
+
+type Ksm = NonNullable<SystemInfo['ksm']>
+type Swap = NonNullable<SystemInfo['swap']>
+type Boot = NonNullable<SystemInfo['boot']>
+
+/** Düğme eki: KSM açık ve tasarruf > 0 ise " · KSM −z GiB", aksi halde boş. */
+export function ksmBadge(k: Ksm | undefined): string {
+  return k && k.enabled && k.savedBytes > 0 ? ` · KSM −${fmtGiB(k.savedBytes)} GiB` : ''
+}
+
+/** Panel satırı metni. */
+export function fmtKsm(k: Ksm): string {
+  return k.enabled
+    ? `açık, tasarruf ${fmtGiB(k.savedBytes)} GiB (paylaşılan ${fmtGiB(k.sharedBytes)} GiB)`
+    : 'kapalı'
+}
+
+export function fmtSwap(s: Swap): string {
+  if (s.total <= 0) return 'yok'
+  return `${fmtGiB(s.free)}/${fmtGiB(s.total)} GiB boş${s.zram ? ' (zram)' : ''}`
+}
+
+export function bootText(b: Boot): string {
+  return `${b.active} açılıyor, ${b.queued} sırada (sınır ${b.limit > 0 ? b.limit : 'sınırsız'})`
+}

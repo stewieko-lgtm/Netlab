@@ -30,6 +30,7 @@ export function NodeRuntimeSection({ labId, nodeId }: NodeRuntimeSectionProps) {
   const kind = useEditor((s) => s.nodes.find((n) => n.id === nodeId)?.data.kind)
   const lab = useEditor((s) => s.runtime.status)
   const nodeStatus = useEditor((s) => s.runtime.nodes[nodeId])
+  const queuePos = useEditor((s) => s.runtime.queuePos[nodeId])
   const version = useDisks((s) => s.version)
   const [info, setInfo] = useState<PersistInfo | null | undefined>(undefined)
   const [diskErr, setDiskErr] = useState('')
@@ -63,6 +64,7 @@ export function NodeRuntimeSection({ labId, nodeId }: NodeRuntimeSectionProps) {
       <div className="rt-status">
         <StatusPill status={nodeStatus ?? (lab === 'running' ? 'running' : 'stopped')} />
       </div>
+      {nodeStatus === 'queued' && <p className="muted small" role="status">{queuePos !== undefined ? `Açılış sırasında: ${queuePos}.` : 'Açılış sırasında'}</p>}
       <div className="rt-actions" role="group" aria-label="Düğüm eylemleri">
         {BTN.map((b) => {
           const st = actionState(b.action, kind, lab, nodeStatus)
@@ -120,7 +122,7 @@ export function NodeRuntimeSection({ labId, nodeId }: NodeRuntimeSectionProps) {
         </div>
       )}
 
-      {hasSnapshots(kind) && <SnapshotList labId={labId} nodeId={nodeId} hasDisk={!!info} />}
+      {hasSnapshots(kind) && <SnapshotList labId={labId} nodeId={nodeId} hasDisk={!!info} queued={nodeStatus === 'queued'} />}
     </section>
   )
 }

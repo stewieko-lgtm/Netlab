@@ -15,6 +15,7 @@ import { Day0Section } from './inspector/Day0Section'
 import { LinkImpairSection } from './inspector/LinkImpairSection'
 import { ResetDisksButton } from './topbar/ResetDisksButton'
 import { CaptureSection } from './inspector/CaptureSection'
+import { ResourcesSection } from './inspector/ResourcesSection'
 
 const KIND_LABEL = { pc: 'Bilgisayar', router: 'Yönlendirici', switch: 'Anahtar', internet: 'İnternet', vm: 'Sanal makine' } as const
 
@@ -51,7 +52,7 @@ function NodeInspector({ node, edges, locked }: { node: DeviceNode; edges: Cable
   const [webMsg, setWebMsg] = useState<{ text: string; error: boolean } | null>(null)
   const d = node.data
   const kinds = consoleKinds(d.kind, vt)
-  const canConsole = d.kind === 'vm' ? running || nodeStatus === 'booting' || nodeStatus === 'running' : running
+  const canConsole = d.kind === 'vm' ? running || nodeStatus === 'queued' || nodeStatus === 'booting' || nodeStatus === 'running' : running
   const webReady = running && !!realMgmtIp
   const openWeb = async () => {
     setWebBusy(true)
@@ -265,6 +266,7 @@ function NodeInspector({ node, edges, locked }: { node: DeviceNode; edges: Cable
               onChange={(e) => setConfig(node.id, 'ramMb', e.target.value)}
             />
           </Field>
+          <ResourcesSection node={node} vt={vt} locked={locked} />
           {(vt?.consoles?.length ?? 0) > 1 && (
             <Field label="Konsol türü">
               <select value={d.config.console ?? ''} disabled={locked} aria-label="Konsol türü" onChange={(e) => setConfig(node.id, 'console', e.target.value)}>

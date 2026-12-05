@@ -172,7 +172,7 @@ func linkLive(e *entry, nodes map[string]model.Node, id string) bool {
 		return true
 	}
 	st := e.state.Nodes[id].Status
-	return st == StatusRunning || st == StatusBooting
+	return st == StatusRunning || st == StatusBooting || st == StatusQueued
 }
 
 func nodeMap(topo *model.Topology) map[string]model.Node {
@@ -403,13 +403,24 @@ func (m *Manager) startNodeOp(ctx context.Context, e *entry, topo *model.Topolog
 }
 
 // watchNodeVM vm düğümü için hazır olma beklemesini başlatır (booting -> running).
-// Runtime ReadyWaiter değilse ya da düğüm vm değilse hemen running olur.
+// Runtime ReadyWaiter değilse ya da düğüm vm değilse hemen running olur. Açılış
+// kuyruğu etkinse (bkz. bootqueue.go) düğüm önce sıradan yer alır (queued), sonra
+// ResumeBoot ile açılır.
 func (m *Manager) watchNodeVM(e *entry, n model.Node) {
 	if n.Kind != model.KindVM {
 		return
 	}
-	w, ok := m.rt.(rt.ReadyWaiter)
-	if !ok {
+	w, hasWaiter := m.rt.(rt.ReadyWaiter)
+	bg, isGate := m.rt.(rt.BootGate)
+	var spec *rt.VMSpec
+	m.mu.Lock()
+	if e.plan != nil {
+		spec = e.plan.specs[n.ID]
+	}
+	m.mu.Unlock()
+	q := m.bootQueue()
+	gated := isGate && spec != nil && spec.StartPaused && q != nil
+	if !gated && !hasWaiter {
 		m.setNode(e, n.ID, func(s *NodeState) { s.Status = StatusRunning })
 		return
 	}
@@ -430,26 +441,74 @@ func (m *Manager) watchNodeVM(e *entry, n model.Node) {
 	h := e.state.Nodes[n.ID].Handle
 	m.mu.Unlock()
 	id := n.ID
+	var ticket *bootWaiter
+	if gated {
+		// Sıraya senkron girilir: çağrı sırası (deploy'da düğüm kimliği sırası) FIFO sırasıdır.
+		ticket = q.enter(func(p int) {
+			m.setNodeIfHandle(e, id, h.ID, func(s *NodeState) {
+				if s.Status == StatusQueued {
+					s.QueuePos = p
+				}
+			})
+		})
+	}
 	go func() {
 		defer close(nw.done)
-		tctx, tcancel := context.WithTimeout(wctx, timeout)
-		defer tcancel()
-		err := w.WaitReady(tctx, h)
-		if wctx.Err() != nil {
-			return
-		}
-		// Düğümün handle'ı değiştiyse (durdu/yeniden başladı) bu izleyici eskidir.
-		switch {
-		case err == nil || errors.Is(err, rt.ErrUnsupported):
-			m.setNodeIfHandle(e, id, h.ID, func(s *NodeState) { s.Status = StatusRunning })
-		case tctx.Err() != nil:
-			msg := fmt.Sprintf("vm %s %s içinde hazır olmadı; çalışıyor kabul edildi", id, timeout)
-			if m.setNodeIfHandle(e, id, h.ID, func(s *NodeState) { s.Status = StatusRunning; s.Warning = msg }) {
-				m.warn(e, "%s", msg)
+		holdAfter := false
+		if gated {
+			release, err := q.wait(wctx, ticket)
+			if err != nil {
+				return
 			}
-		default:
-			if m.setNodeIfHandle(e, id, h.ID, func(s *NodeState) { s.Status = StatusError; s.Error = err.Error() }) {
-				m.warn(e, "vm %s hazır olma beklemesi başarısız: %v", id, err)
+			defer release()
+			slot := time.AfterFunc(m.bootSlotMax, release)
+			defer slot.Stop()
+			if wctx.Err() != nil {
+				return
+			}
+			if !m.setNodeIfHandle(e, id, h.ID, func(s *NodeState) { s.Status, s.QueuePos = StatusBooting, 0 }) {
+				return
+			}
+			if err := bg.ResumeBoot(wctx, h); err != nil && !errors.Is(err, rt.ErrUnsupported) {
+				if wctx.Err() == nil && m.setNodeIfHandle(e, id, h.ID, func(s *NodeState) { s.Status = StatusError; s.Error = err.Error() }) {
+					m.warn(e, "vm %s açılışı sürdürülemedi: %v", id, err)
+				}
+				return
+			}
+			holdAfter = spec.ReadyRegex == ""
+		}
+		if !hasWaiter {
+			m.setNodeIfHandle(e, id, h.ID, func(s *NodeState) { s.Status = StatusRunning })
+		} else {
+			tctx, tcancel := context.WithTimeout(wctx, timeout)
+			defer tcancel()
+			err := w.WaitReady(tctx, h)
+			if wctx.Err() != nil {
+				return
+			}
+			// Düğümün handle'ı değiştiyse (durdu/yeniden başladı) bu izleyici eskidir.
+			switch {
+			case err == nil || errors.Is(err, rt.ErrUnsupported):
+				m.setNodeIfHandle(e, id, h.ID, func(s *NodeState) { s.Status = StatusRunning })
+			case tctx.Err() != nil:
+				msg := fmt.Sprintf("vm %s %s içinde hazır olmadı; çalışıyor kabul edildi", id, timeout)
+				if m.setNodeIfHandle(e, id, h.ID, func(s *NodeState) { s.Status = StatusRunning; s.Warning = msg }) {
+					m.warn(e, "%s", msg)
+				}
+			default:
+				if m.setNodeIfHandle(e, id, h.ID, func(s *NodeState) { s.Status = StatusError; s.Error = err.Error() }) {
+					m.warn(e, "vm %s hazır olma beklemesi başarısız: %v", id, err)
+				}
+				return
+			}
+		}
+		if holdAfter {
+			// ReadyRegex'siz şablonda hazır olma sinyali yok; yer bir süre tutulur.
+			t := time.NewTimer(m.bootHold)
+			defer t.Stop()
+			select {
+			case <-t.C:
+			case <-wctx.Done():
 			}
 		}
 	}()

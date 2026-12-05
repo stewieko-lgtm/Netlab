@@ -93,10 +93,13 @@ func BuildArgs(spec *rt.VMSpec, p Paths, accel string) []string {
 	}
 	a := []string{
 		"-name", p.Node,
-		"-machine", machine + ",accel=" + accel,
+		"-machine", machine + ",accel=" + accel + ",mem-merge=on",
 		"-cpu", cpu,
 		"-smp", strconv.Itoa(spec.CPUs),
 		"-m", strconv.Itoa(spec.RAMMB),
+	}
+	if spec.StartPaused {
+		a = append(a, "-S")
 	}
 	for _, s := range spec.SMBIOS {
 		a = append(a, "-smbios", s)

@@ -1,7 +1,7 @@
 // Backend JSON sözleşmesi (internal/model, internal/lab, internal/trace).
 
 export type Kind = 'pc' | 'router' | 'switch' | 'internet' | 'vm'
-export type Status = 'pending' | 'deploying' | 'booting' | 'running' | 'error' | 'stopped'
+export type Status = 'pending' | 'deploying' | 'queued' | 'booting' | 'running' | 'error' | 'stopped'
 
 export interface ApiInterface {
   name: string
@@ -92,7 +92,7 @@ export interface DeviceType {
   /** Day-0 yöntemi (vm şablonları); boşsa desteklenmiyor. */
   day0Method?: string
   mgmt?: boolean
-  defaults?: { cpus?: number; ramMb?: number; console?: string }
+  defaults?: { cpus?: number; ramMb?: number; minRamMb?: number; console?: string }
   consoles?: string[]
   webPort?: number
   loginNote?: string
@@ -138,6 +138,8 @@ export interface UploadInit {
 export interface NodeState {
   kind: Kind
   status: Status
+  /** status 'queued' iken kuyruk sırası. */
+  queuePos?: number
   error?: string
 }
 
@@ -157,6 +159,7 @@ export interface LabEvent {
   labId: string
   nodeId?: string
   status: Status
+  queuePos?: number
   message?: string
   time: string
 }
@@ -258,6 +261,10 @@ export interface SystemInfo {
   mem: { total: number; used: number; avail: number }
   disk: { path: string; total: number; free: number }
   load: [number, number, number]
+  ksm?: { enabled: boolean; sharedBytes: number; savedBytes: number }
+  swap?: { total: number; free: number; zram: boolean }
+  /** limit 0 = sınırsız. */
+  boot?: { limit: number; active: number; queued: number }
   labs: { labId: string; nodes: { nodeId: string; cpuPct: number; rssBytes: number; unsupported?: boolean }[] }[]
   time: string
 }

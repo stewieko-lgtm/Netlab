@@ -1,0 +1,14 @@
+[Unit]
+Description=NetLab bellek ayarı (KSM: aynı sayfaları birleştirme)
+Documentation=https://github.com/stewieko-lgtm/netlab
+After=qemu-kvm.service
+ConditionPathExists=/sys/kernel/mm/ksm/run
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo 1000 > /sys/kernel/mm/ksm/pages_to_scan; echo 50 > /sys/kernel/mm/ksm/sleep_millisecs; echo 1 > /sys/kernel/mm/ksm/run'
+ExecStop=/bin/sh -c 'echo 0 > /sys/kernel/mm/ksm/run'
+
+[Install]
+WantedBy=multi-user.target

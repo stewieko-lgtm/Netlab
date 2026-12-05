@@ -43,6 +43,7 @@ type Options struct {
 	Log         func(string, ...any)
 	KVMPath     string        // varsayılan /dev/kvm
 	StopTimeout time.Duration // system_powerdown sonrası bekleme; varsayılan 20 sn
+	Cgroups     CgroupPlacer  // nil = cgroup yok (CPU tavanı uygulanmaz)
 }
 
 // Runtime QEMU runtime'ıdır.
@@ -50,6 +51,9 @@ type Runtime struct {
 	opt Options
 	mu  sync.Mutex
 	vms map[string]*vm // netns adı -> durum
+
+	warnMu   sync.Mutex
+	warnings map[string][]string // "lab/düğüm" -> TakeWarnings kuyruğu (cgroup.go)
 
 	// stopFn test için enjekte edilebilir; nil ise stopLocked kullanılır.
 	stopFn func(ctx context.Context, v *vm, force bool) error
@@ -63,6 +67,7 @@ type vm struct {
 	cmd    *exec.Cmd
 	exited chan struct{} // Start'ın başlattığı süreç bitince kapanır
 	hub    *hub
+	paused bool // qemu duraklatılmış (-S) başlatıldı, ResumeBoot henüz çağrılmadı (bellekte)
 }
 
 type stored struct {
@@ -506,12 +511,36 @@ func (r *Runtime) Start(ctx context.Context, h rt.Handle) error {
 		return fmt.Errorf("qemurt: nsenter bulunamadı: %w", err)
 	}
 	args := append([]string{"--net=" + nsPath(v.name), "--", r.opt.QemuBinary}, BuildArgs(v.spec.VM, p, accel)...)
-	cmd := exec.Command(nsenter, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Stdout, cmd.Stderr = logf, logf
-	if err := cmd.Start(); err != nil {
+	// newCmd her çağrıda yeni bir komut kurar (cgroup fd ile başlatma başarısız olursa
+	// fd'siz yeniden denemek için).
+	newCmd := func() *exec.Cmd {
+		c := exec.Command(nsenter, args...)
+		c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		c.Stdout, c.Stderr = logf, logf
+		return c
+	}
+	cgf := r.cgBefore(v)
+	cmd := newCmd()
+	if cgf != nil {
+		cmd.SysProcAttr.UseCgroupFD = true
+		cmd.SysProcAttr.CgroupFD = int(cgf.Fd())
+	}
+	err = cmd.Start()
+	if cgf != nil {
+		_ = cgf.Close()
+		if err != nil && cgFallbackErr(err) {
+			// Çekirdek CgroupFD'yi desteklemiyor/izin vermiyor: fd'siz başlat, pid'i taşı.
+			r.opt.Log("qemurt: %s CgroupFD ile başlatılamadı (%v); pid taşıma ile yeniden deneniyor", v.name, err)
+			cmd = newCmd()
+			if err = cmd.Start(); err == nil {
+				r.cgAfter(v, cmd.Process.Pid)
+			}
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("qemurt: qemu başlatılamadı: %w", err)
 	}
+	v.paused = v.spec.VM.StartPaused
 	exited := make(chan struct{})
 	v.cmd, v.exited = cmd, exited
 	go func() {
@@ -551,7 +580,8 @@ func (r *Runtime) Stop(ctx context.Context, h rt.Handle) error {
 func (r *Runtime) stopLocked(ctx context.Context, v *vm, force bool) error {
 	pid := v.running()
 	if pid != 0 {
-		if !force {
+		// Duraklatılmış (-S) qemu system_powerdown'a yanıt vermez; doğrudan öldürülür.
+		if !force && !v.paused {
 			if c, err := net.DialTimeout("unix", v.paths.MonSock(), 2*time.Second); err == nil {
 				_ = c.SetWriteDeadline(time.Now().Add(2 * time.Second))
 				_, _ = c.Write([]byte("system_powerdown\n"))
@@ -624,6 +654,7 @@ func (r *Runtime) Remove(ctx context.Context, h rt.Handle) error {
 			return fmt.Errorf("qemurt: süreç durdurulamadı, kaynaklar korunuyor: %w", rerr)
 		}
 	}
+	r.cgRemove(h.LabID, h.NodeID)
 	if err := netns.DeleteNamed(h.ID); err != nil && !errors.Is(err, os.ErrNotExist) {
 		rerr = errors.Join(rerr, fmt.Errorf("qemurt: %s silinemedi: %w", h.ID, err))
 	}

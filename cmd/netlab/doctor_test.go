@@ -42,6 +42,12 @@ func healthyEnv(t *testing.T) (env, string) {
 			if p == "/proc/meminfo" {
 				return []byte("MemTotal:       16384000 kB\nMemFree: 1 kB\n"), nil
 			}
+			switch p {
+			case "/proc/swaps":
+				return []byte("Filename\tType\tSize\tUsed\tPriority\n/dev/zram0\tpartition\t8192\t0\t100\n"), nil
+			case "/sys/kernel/mm/ksm/pages_sharing":
+				return []byte("262144\n"), nil
+			}
 			return []byte("1\n"), nil
 		},
 		Stat: func(p string) (os.FileInfo, error) {
@@ -52,13 +58,18 @@ func healthyEnv(t *testing.T) (env, string) {
 				return fakeFI{}, nil
 			}
 			switch p {
-			case "/sys/module/sch_netem", "/dev/kvm", "/dev/net/tun", "/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd":
+			case "/sys/fs/cgroup/cgroup.controllers", "/sys/module/sch_netem", "/dev/kvm", "/dev/net/tun", "/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd":
 				return fakeFI{}, nil
 			}
 			return nil, os.ErrNotExist // wireless, imaj dizini yok
 		},
-		LookPath:   func(b string) (string, error) { return "/usr/bin/" + b, nil },
-		Run:        func(string, ...string) (string, error) { return "active\n", nil },
+		LookPath: func(b string) (string, error) { return "/usr/bin/" + b, nil },
+		Run: func(_ string, args ...string) (string, error) {
+			if len(args) > 0 && args[0] == "show" {
+				return "yes\n", nil
+			}
+			return "active\n", nil
+		},
 		DockerPing: func(context.Context) error { return nil },
 		HasImage:   func(context.Context, string) (bool, error) { return true, nil },
 		Uplink:     func() (string, error) { return "ens33", nil },
@@ -308,6 +319,80 @@ func TestDoctorNetem(t *testing.T) {
 			out, code := doctorOut(t, e, path)
 			if code != 0 || strings.Contains(out, "✗") {
 				t.Fatalf("netem uyarı düzeyinde olmalı (çıkış %d):\n%s", code, out)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("çıktıda %q yok:\n%s", w, out)
+				}
+			}
+			if c.absent != "" && strings.Contains(out, c.absent) {
+				t.Errorf("çıktıda %q olmamalı:\n%s", c.absent, out)
+			}
+		})
+	}
+}
+
+func TestDoctorMemtune(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(e *env)
+		want   []string
+		absent string
+	}{
+		{"sağlıklı", func(e *env) {}, []string{"✓ KSM açık, tasarruf 1.0 GiB", "✓ zram swap etkin", "✓ cgroup v2 var"}, "⚠"},
+		{"KSM kapalı", func(e *env) {
+			rf := e.ReadFile
+			e.ReadFile = func(p string) ([]byte, error) {
+				if p == "/sys/kernel/mm/ksm/run" {
+					return []byte("0\n"), nil
+				}
+				return rf(p)
+			}
+		}, []string{"⚠ KSM kapalı", "sudo ./deploy/install.sh"}, "KSM açık"},
+		{"swap yok", func(e *env) {
+			rf := e.ReadFile
+			e.ReadFile = func(p string) ([]byte, error) {
+				if p == "/proc/swaps" {
+					return []byte("Filename\tType\tSize\tUsed\tPriority\n"), nil
+				}
+				return rf(p)
+			}
+		}, []string{"⚠ Swap yok"}, "zram swap etkin"},
+		{"zram yok", func(e *env) {
+			rf := e.ReadFile
+			e.ReadFile = func(p string) ([]byte, error) {
+				if p == "/proc/swaps" {
+					return []byte("Filename\tType\tSize\tUsed\tPriority\n/swap.img\tfile\t8192\t0\t-2\n"), nil
+				}
+				return rf(p)
+			}
+		}, []string{"⚠ zram swap yok"}, "zram swap etkin"},
+		{"cgroup v2 yok", func(e *env) {
+			st := e.Stat
+			e.Stat = func(p string) (os.FileInfo, error) {
+				if p == "/sys/fs/cgroup/cgroup.controllers" {
+					return nil, os.ErrNotExist
+				}
+				return st(p)
+			}
+		}, []string{"⚠ cgroup v2 yok: CPU tavanı çalışmaz"}, ""},
+		{"Delegate=no", func(e *env) {
+			run := e.Run
+			e.Run = func(name string, args ...string) (string, error) {
+				if len(args) > 0 && args[0] == "show" {
+					return "no\n", nil
+				}
+				return run(name, args...)
+			}
+		}, []string{"⚠ netlab.service Delegate=yes değil", "install.sh/update.sh ile birimi yenileyin"}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e, path := healthyEnv(t)
+			c.mutate(&e)
+			out, code := doctorOut(t, e, path)
+			if code != 0 || strings.Contains(out, "✗") {
+				t.Fatalf("uyarı düzeyinde olmalı (çıkış %d):\n%s", code, out)
 			}
 			for _, w := range c.want {
 				if !strings.Contains(out, w) {

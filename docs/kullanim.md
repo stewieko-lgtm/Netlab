@@ -260,6 +260,12 @@ Tuvaldeki tüm cihaz, kablo, not ve şekilleri içeren diyagram indirilir. Tuval
 (boş alan) ve açık lab'daki çalışan düğümlerin **CPU %** ve **RSS MiB** değerleri. Birçok VM çalıştırırken RAM
 ve disk doluluğunu buradan izleyin.
 
+Düğmede RAM kullanımının yanında KSM tasarrufu da görünür (örn. "RAM 80/128 GiB · KSM −12 GiB"). Panelde ayrıca şunlar yer alır:
+
+- **KSM:** açık olup olmadığı ve şu an kazanılan bellek ([bölüm 24](#24-bellek-tasarrufu-ksm-zram-aşırı-tahsis)). KSM kapalıysa "kapalı" yazar; çekirdek KSM desteklemiyorsa satır görünmez.
+- **Swap (zram):** toplam ve boş swap; zram aygıtı varsa belirtilir.
+- **Açılış sırası:** "a açılıyor, q sırada (sınır n)" ([bölüm 23](#23-sıralı-vm-açılışı)).
+
 ## 20. Lab zip dışa / içe aktarma
 
 **Dışa aktarma:** **Laboratuvarlar** listesinde lab satırındaki **Dışa aktar** düğmesi. Açılan pencerede:
@@ -283,3 +289,104 @@ Sonuçta lab listeye eklenir; pencerede **Uyarılar** ve **Eksik imajlar** (dü�
 | `sudo systemctl status netlab` | Servis durumu |
 | `sudo journalctl -u netlab -f` | Canlı günlük |
 | `sudo ./deploy/update.sh` | Güncelleme (açık lab'lar kapanır) |
+
+## 22. Kaynak ayarları ve CPU tavanı
+
+VM düğümünü seçince Özellikler panelinde (Inspector) şu alanlar vardır:
+
+| Alan | Anlamı |
+|---|---|
+| **vCPU** | Konuk işlemci sayısı (şablon varsayılanı önerilir) |
+| **RAM (MB)** | Konuğa ayrılan bellek |
+| **CPU tavanı (%)** | Düğümün sunucuda kullanabileceği en çok CPU. Boş = sınırsız; 10–6400; **100 = 1 çekirdek** (örn. 400 = 4 çekirdek) |
+
+- **CPU tavanı** konuğun gördüğü vCPU sayısını değil, sunucudaki gerçek CPU süresini sınırlar (cgroup v2 `cpu.max`).
+  Çok sayıda VM aynı çekirdekleri paylaşırken birinin diğerlerini aç bırakmasını önlemek için kullanın. Konteyner
+  cihazlar için CPU tavanı yoktur. Değer topolojiyle birlikte (`config.cpuLimitPct`) kaydedilir.
+- Tavan yalnızca NetLab `systemd` servisi olarak çalışıyorsa uygulanır (`netlab.service` içinde `Delegate=yes`;
+  `install.sh`/`update.sh` birimi yeniler). Sunucuyu elle `sudo netlab serve` ile başlattıysanız ya da cgroup v2 yoksa
+  tavan **uygulanmaz**, lab uyarılarında yazar ve VM yine açılır
+  ([Sorun giderme](sorun-giderme.md#cpu-tavanı-uygulanamadı)).
+- **En az RAM uyarısı:** RAM şablonun önerilen en azının altına düşerse Inspector'da sarı uyarı çıkar ve lab uyarılarına
+  yazılır; lab yine de başlar, ancak cihaz açılmayabilir. Değerler: [vm-imajlari.md](vm-imajlari.md#önerilen-en-az-ram).
+
+## 23. Sıralı VM açılışı
+
+Çok sayıda VM'in aynı anda açılması CPU ve diski boğar, açılışlar uzar ya da zaman aşımına düşer. NetLab VM'leri
+**sırayla** açar: aynı anda en çok **3** VM "açılıyor" konumunda olur (tüm lab'lar için ortak, ilk gelen önce).
+
+1. Lab başlayınca VM'ler duraklatılmış (qemu `-S`) olarak oluşturulur; RAM henüz ayrılmamıştır.
+2. Yer bekleyen düğüm **Sırada (n)** gösterir (n = sıra numarası).
+3. Yer açılınca durum **Açılıyor…** olur ve VM sürdürülür.
+4. Konsolda giriş istemi görününce **Çalışıyor** olur ve yer bir sonrakine geçer.
+
+Ayrıntılar:
+
+- Yer, VM hazır olunca, hata/zaman aşımında ya da düğüm durdurulunca bırakılır; hiçbir VM yeri **10 dakikadan** uzun tutmaz.
+- Giriş istemi kalıbı (ReadyRegex) tanımlı olmayan şablonlarda (Junos Space, Cisco ISE, Windows) hazır olup olmadığı anlaşılamaz;
+  bu VM'ler yeri **60 saniye** tutar.
+- Sıradaki bir VM **durdurulabilir**, **yeniden başlatılabilir** ve **konsolu açılabilir**. **Snapshot al/dön/sil**
+  işlemleri sıradayken 409 verir.
+- Sınırı `/etc/netlab/config.json` içinde `vm.bootConcurrency` ile değiştirin: `0` ya da yok = 3, `-1` = sınırsız
+  (hepsi birden), `1`–`64` = verilen sayı. Değişiklik için `sudo systemctl restart netlab` gerekir.
+
+```json
+"vm": { "bootConcurrency": 3 }
+```
+
+## 24. Bellek tasarrufu (KSM, zram, aşırı tahsis)
+
+Aynı imajı çalıştıran çok sayıda VM'in belleği büyük oranda aynı içeriktedir; üç mekanizma bunu kullanır:
+
+- **KSM (Kernel Samepage Merging):** aynı içerikli bellek sayfalarını birleştirir. `install.sh` bunu
+  `netlab-memtune.service` ile açar (`pages_to_scan=1000`, `sleep_millisecs=50`); qemu de `mem-merge=on` ile başlatılır.
+  Bedeli: `ksmd` çekirdek iş parçacığı biraz CPU harcar.
+- **zram:** sıkıştırılmış bellek içi swap (`zram-tools`, zstd, RAM'in %50'si). Bellek dolmaya yaklaşınca disk swap'ına göre
+  çok daha hızlı bir tampon verir.
+- **RAM aşırı tahsisi (`vm.ramOvercommit`):** deploy öncesi RAM denetiminin sınırını gevşetir. Varsayılan sınır
+  **boş RAM × 0,9**; sınır = boş × 0,9 × `ramOvercommit`. Geçerli aralık **1.0–4.0** (yok/0 = 1.0).
+
+```json
+"vm": { "ramOvercommit": 1.3, "bootConcurrency": 3 }
+```
+
+| Alan (`/etc/netlab/config.json`, `vm` altında) | Varsayılan | Geçerli |
+|---|---|---|
+| `ramOvercommit` | 1.0 | 1.0–4.0 |
+| `bootConcurrency` | 3 | -1 (sınırsız), 1–64 |
+| `maxUploadGB` | 64 | bkz. bölüm 20 |
+
+Değişiklikten sonra `sudo systemctl restart netlab`. Notlar:
+
+- **KSM tasarrufu bir tahmin değildir:** imaja, açılış aşamasına ve aynı anda çalışan VM sayısına göre değişir ve
+  başlangıçta sıfıra yakındır; KSM taramayı tamamlayana dek dakikalar sürer. Gerçek değeri kaynak göstergesinden
+  ([bölüm 19](#19-kaynak-göstergesi)) ölçün.
+- `ramOvercommit` 1.0'ın üzerindeyse ve istek boş RAM × 0,9'u aşıp sınırın altında kalıyorsa lab başlar ama
+  "RAM aşırı tahsisli; KSM/swap yoksa OOM riski" uyarısı çıkar; sınırı da aşarsa "Yetersiz RAM" hatası verir. 1.5'in üzerinde ve zram yokken bellek tükenip çekirdeğin VM'leri öldürmesi (OOM) olasıdır.
+- Duraklatılmış (sıradaki) VM'lerin RAM'i henüz ayrılmamıştır; art arda başlatılan lab'lar birlikte aşırı tahsise yol açabilir.
+- Kurulumda atlamak için `sudo ./deploy/install.sh --no-memtune`; `uninstall.sh` KSM birimini ve (NetLab kurduysa) zram
+  ayarını geri alır. `sudo netlab doctor` KSM, swap/zram, cgroup v2 ve `Delegate` eksiklerini uyarır.
+
+## 25. Örnek hesap: 23 vJunos-switch + Junos Space
+
+Senaryo: 23 vJunos-switch (4 vCPU, 5 GB) ve 1 Junos Space. Gerçek bir topolojide birden çok anahtardan oluşan yığınlar
+(stack / Virtual Chassis) olabilir; vJunos-switch **stack/Virtual Chassis'i desteklemez**, bu yüzden her yığın **tek
+bir sanal anahtar** olarak modellenir.
+
+| Kalem | vCPU | RAM |
+|---|---|---|
+| 23 × vJunos-switch (4 vCPU, 5 GB) | 92 | 115 GB |
+| Junos Space (düğümde **16 GB** önerilir; şablon varsayılanı 32 GB) | 8 | 16 GB |
+| **Toplam** | **100** | **131 GB** |
+
+(Junos Space varsayılan 32 GB'ta bırakılırsa toplam 147 GB olur.)
+
+Öneriler:
+
+- Junos Space düğümünün RAM'ini Inspector'dan 16 GB'a indirin (şablonun en azı 16 GB'tır).
+- `config.json`: `"vm": {"ramOvercommit": 1.3, "bootConcurrency": 3}`. Boş RAM 112 GB ve üzerindeyse 131 GB istek
+  sınırı geçer (112 × 0,9 × 1,3 ≈ 131). Daha azında KSM'nin kazancını **ölçmeden** `ramOvercommit` artırmayın.
+- zram ve KSM açık kalsın (`install.sh` varsayılanı). 23 aynı imajın KSM ile ne kadar tasarruf edeceğini lab açılıp
+  oturduktan sonra kaynak göstergesinden okuyun; hesaba katmayın.
+- Açılış sırası 3 VM ile 23 anahtar yaklaşık 8 dalgada açılır; ilk açılışta toplam süreyi buna göre bekleyin.
+- Düğüm başına **CPU tavanı** (örn. anahtarlara 200–400 %) toplam 100 vCPU'luk isteği az çekirdekli sunucuda dengelemeye yardım eder.

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -30,12 +31,15 @@ func TestMain(m *testing.M) {
 // fakeQemu qemu gibi davranır: pidfile yazar, seri/monitor soketlerini dinler.
 func fakeQemu(args []string) {
 	var pidfile, serial, mon string
+	var paused atomic.Bool
 	sockPath := func(v string) string {
 		v = strings.TrimPrefix(v, "unix:")
 		return strings.SplitN(v, ",", 2)[0]
 	}
 	for i := 0; i+1 < len(args); i++ {
 		switch args[i] {
+		case "-S":
+			paused.Store(true)
 		case "-pidfile":
 			pidfile = args[i+1]
 		case "-serial":
@@ -64,11 +68,21 @@ func fakeQemu(args []string) {
 				return
 			}
 			go func() {
+				_, _ = c.Write([]byte("(qemu) "))
 				sc := bufio.NewScanner(c)
 				for sc.Scan() {
-					if strings.TrimSpace(sc.Text()) == "system_powerdown" {
-						os.Exit(0)
+					switch strings.TrimSpace(sc.Text()) {
+					case "system_powerdown":
+						if !paused.Load() {
+							os.Exit(0)
+						}
+					case "cont":
+						paused.Store(false)
+						if f := os.Getenv("FAKE_QEMU_CONTLOG"); f != "" {
+							_ = os.WriteFile(f, []byte("cont"), 0o644)
+						}
 					}
+					_, _ = c.Write([]byte("(qemu) "))
 				}
 			}()
 		}

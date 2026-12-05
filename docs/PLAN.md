@@ -77,6 +77,13 @@ Geliştirici planı: [asama3-plan.md](asama3-plan.md); kullanıcı belgesi: [kul
 - **16 Kaynak göstergesi:** sunucu ve düğüm CPU/RAM/disk.
 - VM day-0 medyası: ISO/FAT/disk yöntemleri, şablon başına ([vm-imajlari.md](vm-imajlari.md#6-vm-day-0-yapılandırması)).
 
+## Aşama 4 — uygulanıyor (kaynak tasarrufu)
+Geliştirici planı: [asama4-plan.md](asama4-plan.md); kullanıcı belgesi: [kullanim.md](kullanim.md#22-kaynak-ayarları-ve-cpu-tavanı).
+- **KSM + zram + RAM aşırı tahsisi:** `netlab-memtune.service`, zram-tools (zstd, %50), `vm.ramOvercommit` (1.0–4.0); `--no-memtune`; doctor uyarıları.
+- **CPU tavanı:** düğüm başına `cpuLimitPct` (cgroup v2, `Delegate=yes`); şablon en az RAM uyarısı (`MinRAMMB`).
+- **Sıralı VM açılışı:** qemu `-S` + ortak kuyruk (`vm.bootConcurrency`, varsayılan 3); "Sırada (n)" durumu.
+- **Kaynak göstergesi:** KSM tasarrufu, swap/zram, açılış sırası.
+
 ## Bitti ölçütü (MVP)
 Burada: `go test ./...`, `go test -tags integration ./test/...`, `npm run build`, Vitest, shellcheck geçer.
 Kullanıcı VM'inde: install.sh biter, `netlab doctor` yeşil; PC–Router–Switch–İnternet topolojisi çizilir,

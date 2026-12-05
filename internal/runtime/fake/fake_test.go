@@ -135,3 +135,24 @@ func TestConcurrent(t *testing.T) {
 		t.Fatalf("%d", len(hs))
 	}
 }
+
+func TestResumeBoot(t *testing.T) {
+	ctx := context.Background()
+	want := errors.New("devam hatası")
+	r := New(WithKinds(model.KindVM), WithResume(0, want))
+	h, err := r.Create(ctx, rt.NodeSpec{LabID: "l", NodeID: "vm1", Kind: model.KindVM, VM: &rt.VMSpec{
+		CPUs: 1, RAMMB: 128, ImagePath: "/x.qcow2", ImageFormat: "qcow2", StartPaused: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ResumeBoot(ctx, h); !errors.Is(err, want) {
+		t.Errorf("ResumeBoot = %v", err)
+	}
+	cs := r.CallsTo("ResumeBoot")
+	if len(cs) != 1 || cs[0].Handle != h {
+		t.Errorf("çağrılar: %+v", cs)
+	}
+	if c := r.CallsTo("Create"); len(c) != 1 || !c[0].Spec.VM.StartPaused {
+		t.Error("Create spec'inde StartPaused kaydedilmedi")
+	}
+}

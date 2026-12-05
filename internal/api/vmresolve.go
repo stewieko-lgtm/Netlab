@@ -84,6 +84,14 @@ func resolveVM(cat *templates.Cat, lib *images.Library, n model.Node) (rt.VMSpec
 		}
 		ram = r
 	}
+	cpuLimit := 0
+	if v, ok := n.Config["cpuLimitPct"]; ok && v != "" && v != "0" {
+		c, err := strconv.Atoi(v)
+		if err != nil || c < 10 || c > 6400 {
+			return rt.VMSpec{}, fmt.Errorf("cpuLimitPct %q geçersiz: 10–6400 arası olmalı (100 = 1 çekirdek)", v)
+		}
+		cpuLimit = c
+	}
 	if v, ok := n.Config["console"]; ok && v != "" {
 		okc := false
 		for _, c := range t.Consoles {
@@ -122,6 +130,8 @@ func resolveVM(cat *templates.Cat, lib *images.Library, n model.Node) (rt.VMSpec
 		ImageFormat:  format,
 		CPUs:         cpus,
 		RAMMB:        ram,
+		MinRAMMB:     t.MinRAMMB,
+		CPULimitPct:  cpuLimit,
 		DiskGB:       t.DiskGB,
 		Machine:      t.Machine,
 		CPU:          t.CPU,
