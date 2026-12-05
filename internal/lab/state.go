@@ -15,6 +15,7 @@ const (
 	StatusDeploying Status = "deploying"
 	StatusRunning   Status = "running"
 	StatusBooting   Status = "booting" // yalnızca vm düğümü: başlatıldı, henüz hazır değil
+	StatusQueued    Status = "queued"  // yalnızca vm düğümü: açılış sırasında bekliyor (qemu duraklatılmış)
 	StatusError     Status = "error"
 	StatusStopped   Status = "stopped"
 )
@@ -51,7 +52,8 @@ type NodeState struct {
 	NetnsPath string         `json:"netnsPath,omitempty"` // yalnızca pc/router
 	Bridge    string         `json:"bridge,omitempty"`    // yalnızca switch/internet
 	Error     string         `json:"error,omitempty"`
-	Warning   string         `json:"warning,omitempty"` // ör. vm hazır olma zaman aşımı
+	Warning   string         `json:"warning,omitempty"`  // ör. vm hazır olma zaman aşımı
+	QueuePos  int            `json:"queuePos,omitempty"` // queued durumunda açılış sırası (1 = sıradaki)
 }
 
 // LinkEndpoint bir link ucunun gerçek konumudur.
@@ -83,12 +85,14 @@ type LinkState struct {
 
 // Event lab/düğüm durum değişikliği olayıdır.
 type Event struct {
-	Type    string    `json:"type"` // "lab.status" | "node.status" | "lab.links"
-	LabID   string    `json:"labId"`
-	NodeID  string    `json:"nodeId,omitempty"`
-	Status  string    `json:"status"`
-	Message string    `json:"message,omitempty"`
-	Time    time.Time `json:"time"`
+	Type    string `json:"type"` // "lab.status" | "node.status" | "lab.links"
+	LabID   string `json:"labId"`
+	NodeID  string `json:"nodeId,omitempty"`
+	Status  string `json:"status"`
+	Message string `json:"message,omitempty"`
+	// QueuePos queued durumunda açılış sırasıdır (1 = sıradaki).
+	QueuePos int       `json:"queuePos,omitempty"`
+	Time     time.Time `json:"time"`
 }
 
 const (

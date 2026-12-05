@@ -109,6 +109,7 @@ func (r *Runtime) Release(ctx context.Context, h rt.Handle) error {
 		}
 	}
 	var rerr error
+	r.cgRemove(h.LabID, h.NodeID)
 	if err := netns.DeleteNamed(h.ID); err != nil && !errors.Is(err, os.ErrNotExist) {
 		rerr = fmt.Errorf("qemurt: %s silinemedi: %w", h.ID, err)
 	}

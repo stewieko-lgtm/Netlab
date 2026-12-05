@@ -89,6 +89,12 @@ func TestValidateVMSpec(t *testing.T) {
 		{"day0 kontrol", func(v *VMSpec) { v.ConfigMedia = &ConfigMedia{Path: "/m/a\n.iso", Format: "iso", Iface: "cdrom"} }, false},
 		{"day0 biçim", func(v *VMSpec) { v.ConfigMedia = &ConfigMedia{Path: "/m/d.iso", Format: "qcow2", Iface: "cdrom"} }, false},
 		{"day0 arayüz", func(v *VMSpec) { v.ConfigMedia = &ConfigMedia{Path: "/m/d.iso", Format: "iso", Iface: "floppy"} }, false},
+		{"cpu tavanı 0", func(v *VMSpec) { v.CPULimitPct = 0 }, true},
+		{"cpu tavanı 10", func(v *VMSpec) { v.CPULimitPct = 10 }, true},
+		{"cpu tavanı 6400", func(v *VMSpec) { v.CPULimitPct = 6400 }, true},
+		{"cpu tavanı 9", func(v *VMSpec) { v.CPULimitPct = 9 }, false},
+		{"cpu tavanı 6401", func(v *VMSpec) { v.CPULimitPct = 6401 }, false},
+		{"cpu tavanı negatif", func(v *VMSpec) { v.CPULimitPct = -1 }, false},
 		{"tekil ifname", func(v *VMSpec) { v.IfNames = []string{"eth0", "eth1"} }, true},
 	}
 	for _, c := range cases {

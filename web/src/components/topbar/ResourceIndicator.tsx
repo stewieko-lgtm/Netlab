@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { SystemInfo } from '../../api/types'
 import { createPoller } from './resourcePoller'
-import { fmtGiB, fmtMiB, fmtPct, isHighUsage, labNodes } from './resourceFormat'
+import { bootText, fmtGiB, fmtKsm, fmtMiB, fmtPct, fmtSwap, isHighUsage, ksmBadge, labNodes } from './resourceFormat'
 
 export interface ResourceIndicatorProps {
   labId?: string
@@ -64,7 +64,7 @@ export function ResourceIndicator({ labId }: ResourceIndicatorProps) {
         title={`Sunucu kaynak kullanımı (disk: ${fmtGiB(info.disk.free)} GiB boş)`}
       >
         <span className="res-cpu">CPU {fmtPct(info.cpu.pct)}</span>
-        <span className="res-extra">RAM {fmtGiB(info.mem.used)}/{fmtGiB(info.mem.total)} GiB</span>
+        <span className="res-extra">RAM {fmtGiB(info.mem.used)}/{fmtGiB(info.mem.total)} GiB{ksmBadge(info.ksm)}</span>
         <span className="res-extra res-disk">Disk {fmtGiB(info.disk.free)} GiB boş</span>
       </button>
       {open && (
@@ -78,6 +78,24 @@ export function ResourceIndicator({ labId }: ResourceIndicatorProps) {
             <dd>{fmtGiB(info.mem.used)} / {fmtGiB(info.mem.total)} GiB (boşta {fmtGiB(info.mem.avail)})</dd>
             <dt>Disk</dt>
             <dd>{fmtGiB(info.disk.free)} / {fmtGiB(info.disk.total)} GiB boş <span className="res-path">{info.disk.path}</span></dd>
+            {info.ksm && (
+              <>
+                <dt>KSM</dt>
+                <dd>{fmtKsm(info.ksm)}</dd>
+              </>
+            )}
+            {info.swap && (
+              <>
+                <dt>Swap</dt>
+                <dd>{fmtSwap(info.swap)}</dd>
+              </>
+            )}
+            {info.boot && (
+              <>
+                <dt>Açılış sırası</dt>
+                <dd>{bootText(info.boot)}</dd>
+              </>
+            )}
           </dl>
           {labId && (
             <table className="res-table">

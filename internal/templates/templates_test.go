@@ -185,3 +185,12 @@ func TestDay0Templates(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogMinRAM(t *testing.T) {
+	want := map[string]int{"vjunos-switch": 5120, "vjunos-router": 5120, "vsrx": 4096, "junos-space": 16384}
+	for _, tp := range Catalog().All() {
+		if tp.MinRAMMB != want[tp.ID] {
+			t.Errorf("%s MinRAMMB = %d, beklenen %d", tp.ID, tp.MinRAMMB, want[tp.ID])
+		}
+	}
+}

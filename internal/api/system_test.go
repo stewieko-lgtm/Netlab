@@ -2,6 +2,8 @@ package api
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -63,5 +65,67 @@ func TestSystemUsage(t *testing.T) {
 	}
 	if sr = get("/api/system?lab=yok"); len(sr.Labs) != 0 {
 		t.Fatalf("olmayan lab: %+v", sr.Labs)
+	}
+}
+
+func TestSystemKSMSwapBoot(t *testing.T) {
+	e := newEnv(t)
+	e.login()
+	proc, sys := t.TempDir(), t.TempDir()
+	e.srv.sys.procRoot, e.srv.sys.sysRoot = proc, sys
+	wr := func(dir, name, body string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wr(proc, "meminfo", "MemTotal: 1000 kB\nMemAvailable: 400 kB\nSwapTotal: 200 kB\nSwapFree: 100 kB\n")
+	wr(proc, "swaps", "Filename Type Size Used Priority\n/dev/zram0 partition 200 0 100\n")
+
+	// KSM dizini yok: ksm alanı yok; swap var.
+	body := string(e.expect("GET", "/api/system", nil, 200))
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw["ksm"]; ok {
+		t.Fatalf("ksm alanı olmamalı: %s", body)
+	}
+	if _, ok := raw["boot"]; !ok {
+		t.Fatalf("boot alanı yok: %s", body)
+	}
+	var sr systemResponse
+	if err := json.Unmarshal([]byte(body), &sr); err != nil {
+		t.Fatal(err)
+	}
+	if sr.Swap == nil || sr.Swap.Total != 200*1024 || sr.Swap.Free != 100*1024 || !sr.Swap.Zram {
+		t.Fatalf("swap: %+v", sr.Swap)
+	}
+
+	ksm := filepath.Join(sys, "kernel", "mm", "ksm")
+	wr(ksm, "run", "1\n")
+	wr(ksm, "pages_shared", "2\n")
+	wr(ksm, "pages_sharing", "5\n")
+	sr = systemResponse{}
+	if err := json.Unmarshal(e.expect("GET", "/api/system", nil, 200), &sr); err != nil {
+		t.Fatal(err)
+	}
+	ps := uint64(os.Getpagesize())
+	if sr.KSM == nil || !sr.KSM.Enabled || sr.KSM.SharedBytes != 2*ps || sr.KSM.SavedBytes != 5*ps {
+		t.Fatalf("ksm: %+v", sr.KSM)
+	}
+
+	// meminfo'da swap yok: swap alanı yok.
+	wr(proc, "meminfo", "MemTotal: 1000 kB\nMemAvailable: 400 kB\n")
+	body = string(e.expect("GET", "/api/system", nil, 200))
+	raw = nil
+	if err := json.Unmarshal([]byte(body), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw["swap"]; ok {
+		t.Fatalf("swap alanı olmamalı: %s", body)
 	}
 }

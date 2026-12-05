@@ -85,15 +85,31 @@ Bir lab'da kullanılan imaj silinemez; önce o lab'ı silin veya düğümden kal
     `echo 'options kvm_intel nested=1' | sudo tee /etc/modprobe.d/kvm-nested.conf`, ardından modülü yeniden
     yükleyin ya da yeniden başlatın; konuk CPU modu `host-passthrough` olmalıdır.
 - **Kontrol:** `sudo netlab doctor` `/dev/kvm` ve nested durumunu, qemu araçlarını ve boş alanı denetler.
-- **RAM:** Deploy öncesinde toplam VM RAM'i boş belleğin %90'ını aşıyorsa lab başlatılmaz ve hata mesajı hangi
-  düğümlerin ne kadar istediğini gösterir.
+- **RAM:** Deploy öncesinde toplam VM RAM'i sınırı (boş bellek × 0,9 × `vm.ramOvercommit`; varsayılan aşırı tahsis 1.0)
+  aşıyorsa lab başlatılmaz ve hata mesajı gerekli/boş/sınır değerlerini gösterir.
 - **Üç kat iç içe uyarı:** vJunos-switch/router kendi içinde ayrıca bir VM (Junos'un Linux üstünde çalışan
   sanal Routing Engine / PFE'si) çalıştırır. Windows (VMware) → Ubuntu (NetLab) → vJunos zinciri üç kat iç içe
   sanallaştırmadır; çok yavaş olabilir ve kararsızdır. Mümkünse NetLab'ı çıplak donanımda veya nested'ı doğrudan
   destekleyen bir sunucuda çalıştırın.
 - **Kaynak uyarısı:** Cisco ISE (16 GB RAM, 300 GB disk) ve Junos Space (32 GB RAM) çok ağırdır; küçük bir
   laboratuvar sunucusunda tek başına bile sığmayabilir. Diğer cihazlarla birlikte açmadan önce RAM'inizi hesaplayın.
+- **Çok VM ve bellek tasarrufu:** KSM, zram, RAM aşırı tahsisi ve sıralı açılış için
+  [kullanım kılavuzu, bölüm 22–25](kullanim.md#22-kaynak-ayarları-ve-cpu-tavanı).
 - İmajlar `/var/lib/netlab` altında saklanır; VM başına oluşan qcow2 katmanı lab silinince kaldırılır.
+
+### Önerilen en az RAM
+
+RAM bu değerlerin altına düşürülürse Inspector'da sarı uyarı çıkar ve lab uyarılarına yazılır; lab engellenmez, ancak
+cihaz açılmayabilir.
+
+| Şablon | Önerilen en az RAM |
+|---|---|
+| vJunos-switch | 5 GB (5120 MB) |
+| vJunos-router | 5 GB (5120 MB) |
+| vSRX | 4 GB (4096 MB) |
+| Junos Space | 16 GB (16384 MB; şablon varsayılanı 32 GB) |
+
+Diğer şablonlarda en az değer tanımlı değildir. Örnek hesap: [kullanım, bölüm 25](kullanim.md#25-örnek-hesap-23-vjunos-switch--junos-space).
 
 ### UEFI gerektiren cihazlar
 

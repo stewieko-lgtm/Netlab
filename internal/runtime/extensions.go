@@ -101,3 +101,10 @@ type WarningSource interface {
 	// TakeWarnings düğüm için biriken uyarıları döner ve temizler.
 	TakeWarnings(labID, nodeID string) []string
 }
+
+// BootGate isteğe bağlıdır: StartPaused ile duraklatılmış başlatılan düğümün
+// açılışını sürdürür. Duraklatılmış değilse nil döner (idempotent); düğüm
+// çalışmıyorsa hata döner.
+type BootGate interface {
+	ResumeBoot(ctx context.Context, h Handle) error
+}

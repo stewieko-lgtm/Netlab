@@ -25,6 +25,7 @@ var (
 	_ rt.Runtime         = (*Router)(nil)
 	_ rt.InterfaceBinder = (*Router)(nil)
 	_ rt.ReadyWaiter     = (*Router)(nil)
+	_ rt.BootGate        = (*Router)(nil)
 	_ rt.VNCDialer       = (*Router)(nil)
 	_ rt.Persister       = (*Router)(nil)
 	_ rt.Snapshotter     = (*Router)(nil)
@@ -208,6 +209,18 @@ func (r *Router) WaitReady(ctx context.Context, h rt.Handle) error {
 		return w.WaitReady(ctx, h)
 	}
 	return nil
+}
+
+// ResumeBoot altta yatan runtime destekliyorsa iletir, yoksa ErrUnsupported döner.
+func (r *Router) ResumeBoot(ctx context.Context, h rt.Handle) error {
+	x, err := r.pick(h)
+	if err != nil {
+		return err
+	}
+	if g, ok := x.(rt.BootGate); ok {
+		return g.ResumeBoot(ctx, h)
+	}
+	return rt.ErrUnsupported
 }
 
 // DialVNC altta yatan runtime destekliyorsa iletir, yoksa ErrUnsupported döner.

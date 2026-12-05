@@ -12,6 +12,7 @@ import { ExportDialog } from './labzip/ExportDialog'
 const STATUS_LABEL: Record<Status, string> = {
   pending: 'Bekliyor',
   deploying: 'Kuruluyor…',
+  queued: 'Sırada',
   booting: 'Açılıyor…',
   running: 'Çalışıyor',
   error: 'Hata',

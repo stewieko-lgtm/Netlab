@@ -18,7 +18,7 @@ export const hasProcess = (kind: Kind): boolean => kind !== 'switch' && kind !==
 export const hasDisk = (kind: Kind): boolean => kind === 'pc' || kind === 'router' || kind === 'vm'
 export const hasSnapshots = (kind: Kind): boolean => kind === 'vm'
 
-const BUSY: readonly Status[] = ['running', 'booting', 'deploying']
+const BUSY: readonly Status[] = ['running', 'booting', 'queued', 'deploying']
 export const isBusyStatus = (s: Status | undefined): boolean => s !== undefined && BUSY.includes(s)
 
 /** Düğümün etkin durumu: düğüm olayı yoksa lab çalışıyorsa çalışıyor, değilse durmuş sayılır. */
@@ -44,9 +44,9 @@ export function actionState(action: NodeAction, kind: Kind, lab: Status, node: S
     case 'start':
       return st === 'stopped' || st === 'error' ? { visible: true, enabled: true } : { visible: true, enabled: false, reason: 'Düğüm zaten çalışıyor.' }
     case 'stop':
-      return st === 'running' || st === 'booting' ? { visible: true, enabled: true } : { visible: true, enabled: false, reason: 'Düğüm çalışmıyor.' }
+      return st === 'running' || st === 'booting' || st === 'queued' ? { visible: true, enabled: true } : { visible: true, enabled: false, reason: 'Düğüm çalışmıyor.' }
     case 'restart':
-      return st === 'running' || st === 'error' ? { visible: true, enabled: true } : { visible: true, enabled: false, reason: 'Yeniden başlatmak için düğüm çalışıyor olmalı.' }
+      return st === 'running' || st === 'queued' || st === 'error' ? { visible: true, enabled: true } : { visible: true, enabled: false, reason: 'Yeniden başlatmak için düğüm çalışıyor olmalı.' }
   }
 }
 
@@ -63,7 +63,7 @@ export function resetDiskState(kind: Kind, lab: Status, node: Status | undefined
 /** Konsol açma kuralı (actions.openConsoleFor ile aynı). */
 export function consoleState(kind: Kind, lab: Status, node: Status | undefined): boolean {
   if (kind === 'switch' || kind === 'internet') return false
-  return kind === 'vm' ? lab === 'running' || node === 'booting' || node === 'running' : lab === 'running'
+  return kind === 'vm' ? lab === 'running' || node === 'queued' || node === 'booting' || node === 'running' : lab === 'running'
 }
 
 const LABEL: Record<NodeAction, string> = { start: 'Başlat', stop: 'Durdur', restart: 'Yeniden başlat' }

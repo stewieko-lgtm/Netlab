@@ -16,6 +16,7 @@ export const NODE_CENTER = { x: NODE_WIDTH / 2, y: ICON_BOX / 2 }
 const STATUS_TEXT: Record<Status, string> = {
   pending: 'Bekliyor',
   deploying: 'Kuruluyor',
+  queued: 'Sırada',
   booting: 'Açılıyor…',
   running: 'Çalışıyor',
   error: 'Hata',
@@ -43,17 +44,19 @@ function summary(d: DeviceNodeT['data'], linked: number, vmLabel?: string): stri
 
 function DeviceNodeView({ id, data, selected }: NodeProps<DeviceNodeT>) {
   const status = useEditor((s) => s.runtime.nodes[id] ?? (s.runtime.status === 'deploying' ? 'deploying' : 'stopped'))
+  const queuePos = useEditor((s) => s.runtime.queuePos[id])
   const linked = useEditor((s) => usedInterfaces(s.edges, id).size)
   const vt = useEditor((s) => (data.kind === 'vm' ? findVmType(s.deviceTypes, data.template) : undefined))
   const sub = summary(data, linked, vt?.label)
   const conn = useConnection()
   const connecting = conn.inProgress
+  const statusText = status === 'queued' && queuePos !== undefined ? `Sırada (${queuePos})` : STATUS_TEXT[status]
 
   return (
     <div className={`dnode kind-${data.kind} status-${status}${selected ? ' is-selected' : ''}`} style={{ width: NODE_WIDTH }} onDoubleClick={() => openConsoleFor(id)}>
       <div className="dnode-icon" style={{ width: ICON_BOX, height: ICON_BOX }}>
         <DeviceIcon kind={data.kind} icon={vt?.icon} size={56} />
-        <span className="dnode-badge" role="img" aria-label={STATUS_TEXT[status]} title={STATUS_TEXT[status]} />
+        <span className="dnode-badge" role="img" aria-label={statusText} title={statusText} />
         {/* Bağlantı başlatma noktası (sürükle). */}
         <Handle id="out" type="source" position={Position.Right} className="dnode-port" aria-label={`${data.name} kablo bağla`} />
       </div>

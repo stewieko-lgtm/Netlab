@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { actionState, actionText, consoleState, fmtBytes, rejectedText, resetDiskState, resetDiskText, validateSnapshotName } from './nodeops'
+import { actionState, actionText, consoleState, fmtBytes, isBusyStatus, rejectedText, resetDiskState, resetDiskText, validateSnapshotName } from './nodeops'
 
 describe('actionState', () => {
   it('anahtar/internet için gizli', () => {
@@ -16,9 +16,13 @@ describe('actionState', () => {
   })
   it('durum x eylem', () => {
     const e = (a: 'start' | 'stop' | 'restart', st: Parameters<typeof actionState>[3]) => actionState(a, 'vm', 'running', st).enabled
-    expect([e('start', 'stopped'), e('start', 'error'), e('start', 'running'), e('start', 'booting')]).toEqual([true, true, false, false])
-    expect([e('stop', 'running'), e('stop', 'booting'), e('stop', 'stopped'), e('stop', 'error')]).toEqual([true, true, false, false])
-    expect([e('restart', 'running'), e('restart', 'error'), e('restart', 'stopped'), e('restart', 'booting')]).toEqual([true, true, false, false])
+    expect([e('start', 'stopped'), e('start', 'error'), e('start', 'running'), e('start', 'booting'), e('start', 'queued')]).toEqual([true, true, false, false, false])
+    expect([e('stop', 'running'), e('stop', 'booting'), e('stop', 'stopped'), e('stop', 'error'), e('stop', 'queued')]).toEqual([true, true, false, false, true])
+    expect([e('restart', 'running'), e('restart', 'error'), e('restart', 'stopped'), e('restart', 'booting'), e('restart', 'queued')]).toEqual([true, true, false, false, true])
+  })
+  it('queued: başlat reddedilir, durdur/yeniden başlat etkin', () => {
+    expect(actionState('start', 'vm', 'running', 'queued').reason).toBeTruthy()
+    expect(isBusyStatus('queued')).toBe(true)
   })
   it('düğüm olayı yoksa çalışıyor sayılır', () => {
     expect(actionState('stop', 'router', 'running', undefined).enabled).toBe(true)
@@ -39,6 +43,7 @@ describe('resetDiskState', () => {
   it('lab çalışırken yalnızca durmuş düğümde etkin', () => {
     expect(resetDiskState('vm', 'running', 'running').enabled).toBe(false)
     expect(resetDiskState('vm', 'running', 'booting').enabled).toBe(false)
+    expect(resetDiskState('vm', 'running', 'queued').enabled).toBe(false)
     expect(resetDiskState('vm', 'running', undefined).enabled).toBe(false)
     expect(resetDiskState('vm', 'running', 'stopped').enabled).toBe(true)
     expect(resetDiskState('vm', 'running', 'running').reason).toMatch(/durdurun/)
@@ -50,6 +55,8 @@ describe('consoleState', () => {
     expect(consoleState('pc', 'running', 'running')).toBe(true)
     expect(consoleState('pc', 'stopped', undefined)).toBe(false)
     expect(consoleState('vm', 'booting', 'booting')).toBe(true)
+    expect(consoleState('vm', 'booting', 'queued')).toBe(true)
+    expect(consoleState('pc', 'stopped', 'queued')).toBe(false)
     expect(consoleState('switch', 'running', 'running')).toBe(false)
   })
 })

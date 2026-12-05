@@ -23,6 +23,8 @@ ev laboratuvarında Cisco/GNS3 kurmadan ağ denemek için tasarlandı.
 - Day-0 başlangıç yapılandırması (FRR, kabuk betiği, VM medyaları)
 - Link bozma (gecikme, jitter, kayıp, hız) ve paket yakalama (pcap indirme, Wireshark'a canlı aktarım)
 - Notlar ve şekiller, PNG/SVG dışa aktarma, kaynak göstergesi, lab zip dışa/içe aktarma ([ayrıntı](docs/kullanim.md))
+- Kaynak tasarrufu: KSM + zram, RAM aşırı tahsisi, düğüm başına CPU tavanı (cgroup v2), şablon en az RAM uyarısı ([ayrıntı](docs/kullanim.md#22-kaynak-ayarları-ve-cpu-tavanı))
+- Sıralı VM açılışı: VM'ler kuyrukla (varsayılan 3 eşzamanlı) açılır, durum "Sırada (n)" gösterilir
 - Lab'ları kaydet / aç; koyu ve açık tema; parola korumalı arayüz
 - Tek binary, Docker dışında bağımlılık yok
 

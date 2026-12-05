@@ -35,7 +35,7 @@ func (s *Server) handleWSVNC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ns.Kind != model.KindVM || ns.Handle.ID == "" ||
-		(ns.Status != lab.StatusRunning && ns.Status != lab.StatusBooting) {
+		(ns.Status != lab.StatusRunning && ns.Status != lab.StatusBooting && ns.Status != lab.StatusQueued) {
 		writeError(w, http.StatusConflict, "Bu düğümün grafik konsolu şu anda açılamaz (çalışan bir vm olmalı).")
 		return
 	}

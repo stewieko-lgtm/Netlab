@@ -62,6 +62,12 @@ type VMSpec struct {
 	RequiresKVM       bool
 	// ConfigMedia day-0 yapılandırma medyasıdır (nil = yok); salt okunur takılır.
 	ConfigMedia *ConfigMedia `json:"configMedia,omitempty"`
+	// CPULimitPct CPU tavanıdır (cgroup v2 cpu.max): 0 = sınırsız, 10..6400 (100 = 1 çekirdek).
+	CPULimitPct int
+	// StartPaused true ise qemu duraklatılmış (-S) başlar; BootGate.ResumeBoot açılışı sürdürür.
+	StartPaused bool
+	// MinRAMMB şablonun önerdiği en az RAM'dir (bilgi amaçlı; 0 = yok).
+	MinRAMMB int
 }
 
 // ConfigMedia VM'e ek olarak takılan day-0 medyasıdır.
@@ -255,6 +261,9 @@ func ValidateVMSpec(v *VMSpec) error {
 	}
 	if v.RAMMB > maxVMRAMMB {
 		return fmt.Errorf("runtime: vm ram %d MB en çok %d olabilir", v.RAMMB, maxVMRAMMB)
+	}
+	if v.CPULimitPct != 0 && (v.CPULimitPct < 10 || v.CPULimitPct > 6400) {
+		return fmt.Errorf("runtime: vm cpu tavanı %d%% geçersiz (0 ya da 10..6400)", v.CPULimitPct)
 	}
 	if v.DiskGB < 0 || v.DiskGB > maxVMDiskGB {
 		return fmt.Errorf("runtime: vm disk %d GB geçersiz (0..%d)", v.DiskGB, maxVMDiskGB)

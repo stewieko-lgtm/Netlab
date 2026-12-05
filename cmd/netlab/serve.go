@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/stewieko-lgtm/netlab/internal/api"
+	"github.com/stewieko-lgtm/netlab/internal/cgroups"
 	"github.com/stewieko-lgtm/netlab/internal/config"
 	"github.com/stewieko-lgtm/netlab/internal/images"
 	"github.com/stewieko-lgtm/netlab/internal/lab"
@@ -28,6 +29,7 @@ import (
 	"github.com/stewieko-lgtm/netlab/internal/runtime/qemurt"
 	"github.com/stewieko-lgtm/netlab/internal/runtime/router"
 	"github.com/stewieko-lgtm/netlab/internal/store"
+	"github.com/stewieko-lgtm/netlab/internal/sysinfo"
 	"github.com/stewieko-lgtm/netlab/internal/templates"
 	"github.com/stewieko-lgtm/netlab/internal/trace"
 	"github.com/stewieko-lgtm/netlab/internal/version"
@@ -67,6 +69,18 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "Web arayüzü parolası ayarlanmamış (%s).\nÖnce şunu çalıştırın: sudo netlab passwd\n", *path)
 		return 1
 	}
+
+	// cgroup v2 CPU tavanı: hiçbir alt süreç başlamadan önce kurulur (süreçler taşınır).
+	cgMgr, err := cgroups.Setup(cgroups.Options{})
+	if err != nil {
+		log.Warn("cgroup kurulumu başarısız; CPU tavanı kullanılamaz", "err", err)
+	}
+	if !cgMgr.Available() {
+		log.Info("cgroup CPU tavanı kullanılamıyor", "neden", cgMgr.Reason())
+	} else if err := cgMgr.Sweep(); err != nil {
+		log.Warn("cgroup süpürme başarısız", "err", err)
+	}
+
 	secret := cfg.SessionSecret
 	if secret == "" {
 		if secret, err = config.NewSecret(); err != nil {
@@ -82,11 +96,15 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Runtime başlatılamadı:", err)
 		return 1
 	}
-	qemuRT := qemurt.New(qemurt.Options{
+	qemuOpts := qemurt.Options{
 		VMsDir: cfg.VMsDir(), QemuBinary: cfg.VM.QemuBinary, QemuImg: cfg.VM.QemuImg,
 		AllowTCG: cfg.VM.TCGAllowed(),
 		Log:      func(msg string, a ...any) { log.Info(msg, a...) },
-	})
+	}
+	if cgMgr.Available() {
+		qemuOpts.Cgroups = cgMgr
+	}
+	qemuRT := qemurt.New(qemuOpts)
 	runtimeImpl, err := router.New(map[model.NodeKind]rt.Runtime{
 		model.KindPC: baseRT, model.KindRouter: baseRT, model.KindVM: qemuRT,
 	})
@@ -166,7 +184,10 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	mgr.VM = &lab.VMSupport{
 		Resolve: api.NewVMResolver(cat, lib), MemAvailable: lab.MemAvailableFromProc,
 		RAMCheck: cfg.VM.RAMCheckEnabled(), MgmtPool: mgmtPool,
+		RAMOvercommit: cfg.VM.OvercommitFactor(),
+		KSM:           func() (sysinfo.KSMInfo, error) { return sysinfo.ReadKSM("/sys") },
 	}
+	mgr.BootConcurrency = cfg.VM.BootLimit()
 
 	cctx, ccancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	if err := mgr.Cleanup(cctx); err != nil {

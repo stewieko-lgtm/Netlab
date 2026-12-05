@@ -41,6 +41,17 @@ if have_systemd && [ -f /etc/systemd/system/netlab.service ]; then
 else
     info "systemd servisi yok"
 fi
+if have_systemd && [ -f /etc/systemd/system/netlab-memtune.service ]; then
+    run systemctl disable --now netlab-memtune.service || true
+    run rm -f /etc/systemd/system/netlab-memtune.service
+    run systemctl daemon-reload
+    ok "netlab-memtune (KSM) birimi kaldırıldı"
+fi
+if [ -f /etc/default/zramswap ] && grep -qsF "# NetLab tarafından yönetilir" /etc/default/zramswap; then
+    if have_systemd; then run systemctl disable --now zramswap || true; fi
+    run rm -f /etc/default/zramswap
+    ok "zramswap kapatıldı ve NetLab yapılandırması silindi (zram-tools paketi korundu)"
+fi
 # Elle başlatılmış süreç varsa SIGTERM ile kapanmasını (lab temizliğini) bekle.
 if pgrep -x netlab >/dev/null 2>&1; then
     info "Çalışan netlab süreci kapatılıyor (lab'lar yıkılıyor)..."

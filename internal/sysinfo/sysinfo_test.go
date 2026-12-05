@@ -51,3 +51,52 @@ func TestReaderMissingProc(t *testing.T) {
 		t.Fatal("hata bekleniyordu")
 	}
 }
+
+func TestReadKSM(t *testing.T) {
+	old := pageSize
+	pageSize = 4096
+	defer func() { pageSize = old }()
+	root := t.TempDir()
+	if _, err := ReadKSM(root); err != ErrUnsupported {
+		t.Fatalf("dizin yok: %v", err)
+	}
+	d := filepath.Join(root, "kernel", "mm", "ksm")
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, d, "run", "1\n")
+	write(t, d, "pages_shared", "10\n")
+	write(t, d, "pages_sharing", "100\n")
+	k, err := ReadKSM(root)
+	if err != nil || !k.Enabled || k.SharedBytes != 10*4096 || k.SavedBytes != 100*4096 {
+		t.Fatalf("ksm: %+v %v", k, err)
+	}
+	write(t, d, "run", "0\n")
+	if k, _ := ReadKSM(root); k.Enabled {
+		t.Fatalf("run=0 kapalı olmalı: %+v", k)
+	}
+	write(t, d, "pages_sharing", "abc\n")
+	if _, err := ReadKSM(root); err == nil {
+		t.Fatal("bozuk değerde hata bekleniyordu")
+	}
+}
+
+func TestReadSwap(t *testing.T) {
+	p := t.TempDir()
+	if _, err := ReadSwap(p); err == nil {
+		t.Fatal("meminfo yokken hata bekleniyordu")
+	}
+	write(t, p, "meminfo", "MemTotal: 1 kB\nSwapTotal:       2048 kB\nSwapFree:        1024 kB\n")
+	s, err := ReadSwap(p)
+	if err != nil || s.Total != 2048*1024 || s.Free != 1024*1024 || s.Zram {
+		t.Fatalf("swap: %+v %v", s, err)
+	}
+	write(t, p, "swaps", "Filename Type Size Used Priority\n/dev/zram0 partition 2048 0 100\n")
+	if s, _ := ReadSwap(p); !s.Zram {
+		t.Fatalf("zram bekleniyordu: %+v", s)
+	}
+	write(t, p, "meminfo", "SwapTotal: 1 kB\n")
+	if _, err := ReadSwap(p); err == nil {
+		t.Fatal("SwapFree yokken hata bekleniyordu")
+	}
+}

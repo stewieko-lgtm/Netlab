@@ -120,6 +120,8 @@ button, input, select { font: inherit; color: inherit; }
 .status-pill .status-dot { width: 9px; height: 9px; border-radius: 50%; background: #7b8794; }
 .status-pill.status-running { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
 .status-pill.status-running .status-dot { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.status-pill.status-queued { color: #7b8ba8; border-color: color-mix(in srgb, #7b8ba8 45%, var(--border)); }
+.status-pill.status-queued .status-dot { background: #7b8ba8; }
 .status-pill.status-booting { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
 .status-pill.status-booting .status-dot { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
 .status-pill.status-deploying { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
@@ -191,6 +193,7 @@ button, input, select { font: inherit; color: inherit; }
 }
 .status-running .dnode-badge { background: var(--ok); }
 .status-error .dnode-badge { background: var(--danger); }
+.status-queued .dnode-badge { background: #7b8ba8; }
 .status-deploying .dnode-badge, .status-booting .dnode-badge { background: var(--warn); animation: pulse 1.1s ease-in-out infinite; }
 
 /* Bağlantı başlatma noktası + bırakma hedefi */

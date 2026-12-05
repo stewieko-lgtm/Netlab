@@ -20,6 +20,9 @@ Restart=on-failure
 RestartSec=3
 # Durdururken SIGTERM ana sürece gider (açık lab'ları yıkar); süre dolarsa kalanlara SIGKILL.
 KillMode=mixed
+# NetLab, VM'ler için cgroup alt grupları oluşturur (CPU tavanı için gerekli); bu yüzden
+# Delegate=yes. KillMode=mixed durdururken VM gruplarındaki süreçleri de sonlandırır.
+Delegate=yes
 TimeoutStopSec=60
 
 [Install]

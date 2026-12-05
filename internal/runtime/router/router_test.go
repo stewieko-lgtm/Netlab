@@ -137,6 +137,12 @@ func TestOptionalForwarding(t *testing.T) {
 		t.Fatalf("DialVNC: %v", err)
 	}
 	c.Close()
+	if err := r.ResumeBoot(ctx, hv); err != nil {
+		t.Fatal(err)
+	}
+	if len(q.CallsTo("ResumeBoot")) != 1 || len(d.CallsTo("ResumeBoot")) != 0 {
+		t.Error("ResumeBoot yanlış iletildi")
+	}
 	if len(q.CallsTo("WaitReady")) != 1 || len(d.CallsTo("WaitReady")) != 0 {
 		t.Error("WaitReady yanlış iletildi")
 	}
@@ -153,6 +159,9 @@ func TestOptionalForwarding(t *testing.T) {
 	}
 	if _, err := r2.DialVNC(ctx, hp); !errors.Is(err, rt.ErrUnsupported) {
 		t.Errorf("DialVNC: %v", err)
+	}
+	if err := r2.ResumeBoot(ctx, hp); !errors.Is(err, rt.ErrUnsupported) {
+		t.Errorf("ResumeBoot: %v", err)
 	}
 }
 

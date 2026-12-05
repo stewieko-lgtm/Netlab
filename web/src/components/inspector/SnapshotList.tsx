@@ -11,6 +11,8 @@ export interface SnapshotListProps {
   nodeId: string
   /** Kalıcı disk var mı; yoksa liste istenmez (VM henüz başlatılmadı). */
   hasDisk: boolean
+  /** Düğüm açılış sırasında (queued): al/dön/sil devre dışı. */
+  queued?: boolean
 }
 
 type Op = { kind: 'take' | 'revert' | 'delete'; name: string }
@@ -20,13 +22,15 @@ const OP_TEXT: Record<Op['kind'], string> = {
   delete: 'Snapshot siliniyor',
 }
 
+const QUEUED_REASON = 'Düğüm açılış sırasında'
+
 function fmtDate(iso: string): string {
   const d = new Date(iso)
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' })
 }
 
 /** VM düğümünün snapshot listesi: alma, geri dönme, silme. Backend 501 verirse "henüz yok" notu gösterilir. */
-export function SnapshotList({ labId, nodeId, hasDisk }: SnapshotListProps) {
+export function SnapshotList({ labId, nodeId, hasDisk, queued = false }: SnapshotListProps) {
   const version = useDisks((s) => s.version)
   const bump = useDisks((s) => s.bump)
   const [list, setList] = useState<Snapshot[] | null>(null)
@@ -89,10 +93,12 @@ export function SnapshotList({ labId, nodeId, hasDisk }: SnapshotListProps) {
   const submit = (e: FormEvent) => {
     e.preventDefault()
     setTouched(true)
-    if (nameErr || op || !hasDisk) return
+    if (nameErr || op || !hasDisk || queued) return
     void run({ kind: 'take', name })
   }
   const busy = op !== null
+  const locked = busy || queued
+  const queuedReason = queued ? QUEUED_REASON : undefined
 
   return (
     <div className="snap" id="snapshot-section" aria-busy={busy}>
@@ -113,7 +119,7 @@ export function SnapshotList({ labId, nodeId, hasDisk }: SnapshotListProps) {
               value={name}
               maxLength={32}
               placeholder="Snapshot adı"
-              disabled={busy}
+              disabled={locked}
               spellCheck={false}
               autoComplete="off"
               aria-label="Snapshot adı"
@@ -121,11 +127,16 @@ export function SnapshotList({ labId, nodeId, hasDisk }: SnapshotListProps) {
               onChange={(e) => setName(e.target.value)}
               onBlur={() => name && setTouched(true)}
             />
-            <button type="submit" className="btn" disabled={busy} aria-label="Snapshot al">
+            <button type="submit" className="btn" disabled={locked} title={queuedReason} aria-label="Snapshot al">
               {op?.kind === 'take' ? <span className="spinner" aria-hidden="true" /> : null}
               Snapshot al
             </button>
           </form>
+          {queued && (
+            <p className="muted small" role="status">
+              {QUEUED_REASON}; snapshot işlemleri açılış bitince yapılabilir.
+            </p>
+          )}
           {touched && nameErr && (
             <p className="field-error" role="alert">
               {nameErr}
@@ -152,10 +163,10 @@ export function SnapshotList({ labId, nodeId, hasDisk }: SnapshotListProps) {
                     </span>
                   </div>
                   <div className="snap-actions">
-                    <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setConfirm({ kind: 'revert', name: s.name })} aria-label={`${s.name} snapshot'ına dön`}>
+                    <button type="button" className="btn btn-sm" disabled={locked} title={queuedReason} onClick={() => setConfirm({ kind: 'revert', name: s.name })} aria-label={`${s.name} snapshot'ına dön`}>
                       Geri dön
                     </button>
-                    <button type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={() => setConfirm({ kind: 'delete', name: s.name })} aria-label={`${s.name} snapshot'ını sil`}>
+                    <button type="button" className="btn btn-sm btn-danger" disabled={locked} title={queuedReason} onClick={() => setConfirm({ kind: 'delete', name: s.name })} aria-label={`${s.name} snapshot'ını sil`}>
                       Sil
                     </button>
                   </div>

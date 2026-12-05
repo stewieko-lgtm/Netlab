@@ -59,7 +59,7 @@ function handleMessage(labId: string, m: WsMessage): void {
       api.state(labId).then((s) => useEditor.getState().applyLabState(s)).catch(() => {})
       break
     case 'node':
-      if (m.event.nodeId) ed.setNodeStatus(m.event.nodeId, m.event.status)
+      if (m.event.nodeId) ed.setNodeStatus(m.event.nodeId, m.event.status, m.event.queuePos)
       break
     case 'trace':
       ingestTrace(m.event, ed.runtime.status === 'running')

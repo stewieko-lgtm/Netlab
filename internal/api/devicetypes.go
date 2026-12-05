@@ -25,9 +25,10 @@ type vmImageInfo struct {
 }
 
 type vmDefaults struct {
-	CPUs    int    `json:"cpus"`
-	RAMMB   int    `json:"ramMb"`
-	Console string `json:"console"`
+	CPUs     int    `json:"cpus"`
+	RAMMB    int    `json:"ramMb"`
+	MinRAMMB int    `json:"minRamMb,omitempty"`
+	Console  string `json:"console"`
 }
 
 // vmDeviceType katalogdaki bir VM şablonunun cihaz türü girdisidir.
@@ -102,7 +103,7 @@ func (s *Server) handleDeviceTypes(w http.ResponseWriter, r *http.Request) {
 				Label: t.Label, Icon: t.Icon, Available: len(imgs) > 0,
 				DefaultInterface: append([]string{}, t.IfNames...),
 				InterfaceLabels:  labels, Mgmt: t.MgmtNIC,
-				Defaults:  vmDefaults{CPUs: t.CPUs, RAMMB: t.RAMMB, Console: t.Console},
+				Defaults:  vmDefaults{CPUs: t.CPUs, RAMMB: t.RAMMB, MinRAMMB: t.MinRAMMB, Console: t.Console},
 				Consoles:  append([]string{}, t.Consoles...),
 				WebPort:   t.WebPort,
 				LoginNote: t.LoginNote, BootNote: t.BootNote, DownloadNote: t.DownloadNote,

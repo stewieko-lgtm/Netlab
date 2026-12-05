@@ -20,6 +20,7 @@ import (
 	"github.com/stewieko-lgtm/netlab/internal/model"
 	"github.com/stewieko-lgtm/netlab/internal/netplumb"
 	rt "github.com/stewieko-lgtm/netlab/internal/runtime"
+	"github.com/stewieko-lgtm/netlab/internal/sysinfo"
 )
 
 const (
@@ -44,6 +45,10 @@ type VMSupport struct {
 	MemAvailable func() (uint64, error)
 	// RAMCheck true ise toplam vm RAM'i boş RAM'in %90'ını aşan deploy reddedilir.
 	RAMCheck bool
+	// RAMOvercommit RAM denetiminin aşırı tahsis çarpanıdır (0 => 1.0).
+	RAMOvercommit float64
+	// KSM çekirdek KSM durumunu döner (nil ise sysinfo.ReadKSM("/sys")).
+	KSM func() (sysinfo.KSMInfo, error)
 	// MgmtPool yönetim ağlarının ayrıldığı havuzdur (en fazla /24 önekli IPv4;
 	// geçersiz/boşsa DefaultMgmtPool). Her lab havuzdan bir /24 alır.
 	MgmtPool netip.Prefix
@@ -131,6 +136,8 @@ func (m *Manager) prepareVMs(e *entry, topo *model.Topology) (*vmPlan, error) {
 			m.setNode(e, n.ID, func(s *NodeState) { s.Status = StatusError; s.Error = err.Error() })
 			return nil, fmt.Errorf("düğüm %s: %w", n.ID, err)
 		}
+		m.checkNodeResources(e, n, &spec)
+		m.gateSpec(&spec)
 		if spec.MgmtNIC {
 			for salt := 0; ; salt++ {
 				spec.MgmtMAC = mgmtMAC(topo.ID, n.ID, salt)
@@ -147,17 +154,8 @@ func (m *Manager) prepareVMs(e *entry, topo *model.Topology) (*vmPlan, error) {
 		totalMB += spec.RAMMB
 	}
 
-	if m.VM.RAMCheck {
-		avail := m.VM.MemAvailable
-		if avail == nil {
-			avail = MemAvailableFromProc
-		}
-		free, err := avail()
-		if err != nil {
-			m.warn(e, "boş RAM okunamadı, RAM denetimi atlandı: %v", err)
-		} else if need := uint64(totalMB) * mib; float64(need) > float64(free)*0.9 {
-			return nil, fmt.Errorf("Yetersiz RAM: %.1f GB gerekli, %.1f GB boş", float64(need)/gib, float64(free)/gib)
-		}
+	if err := m.checkRAM(e, totalMB); err != nil {
+		return nil, err
 	}
 
 	if len(plan.mgmtNodes) > 0 {

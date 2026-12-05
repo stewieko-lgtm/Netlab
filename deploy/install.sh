@@ -8,6 +8,7 @@
 #   --runtime docker|netns   cihaz çalışma ortamı (varsayılan docker)
 #   --no-images        cihaz imajlarını derleme
 #   --no-qemu          QEMU paketlerini (qemu-system-x86 qemu-utils ovmf genisoimage dosfstools mtools) kurma
+#   --no-memtune       bellek ayarını (KSM + zram) yapma
 #   --listen ADRES     dinleme adresi (varsayılan 0.0.0.0:8080; yalnızca yeni config için)
 #   --help
 set -euo pipefail
@@ -22,6 +23,7 @@ YES=0
 RUNTIME=docker
 NO_IMAGES=0
 NO_QEMU=0
+NO_MEMTUNE=0
 LISTEN=0.0.0.0:8080
 BIN=/usr/local/bin/netlab
 CONF_DIR=/etc/netlab
@@ -30,7 +32,7 @@ DATA_DIR=/var/lib/netlab
 UNIT=/etc/systemd/system/netlab.service
 PW_FILE=/root/netlab-ilk-parola.txt
 
-usage() { sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -38,6 +40,7 @@ while [ $# -gt 0 ]; do
         --yes | -y) YES=1 ;;
         --no-images) NO_IMAGES=1 ;;
         --no-qemu) NO_QEMU=1 ;;
+        --no-memtune) NO_MEMTUNE=1 ;;
         --runtime)
             [ $# -ge 2 ] || die "--runtime için değer gerekli (docker|netns)"
             RUNTIME=$2
@@ -191,6 +194,67 @@ else
         ok "sch_netem yüklü (açılışta otomatik yüklenir)"
     else
         warn "sch_netem yüklenemedi: link bozma (gecikme/kayıp) çalışmaz. Ubuntu'da: sudo apt install linux-modules-extra-$(uname -r)"
+    fi
+fi
+
+# ------------------------------------------------- Bellek ayarı (KSM + zram)
+step "Bellek ayarı (KSM + zram)"
+MEMTUNE_UNIT=/etc/systemd/system/netlab-memtune.service
+ZRAM_CONF=/etc/default/zramswap
+ZRAM_MARK="# NetLab tarafından yönetilir"
+if [ "$NO_MEMTUNE" = 1 ]; then
+    info "--no-memtune: bellek ayarı atlandı"
+else
+    # KSM: aynı içerikli VM sayfalarını birleştirir (RAM tasarrufu).
+    if [ ! -e /sys/kernel/mm/ksm/run ]; then
+        warn "Çekirdekte KSM yok (/sys/kernel/mm/ksm/run); KSM atlandı."
+    elif [ "$SYSTEMD" = 1 ]; then
+        run install -m 0644 "$here/netlab-memtune.service" "$MEMTUNE_UNIT"
+        run systemctl daemon-reload
+        run systemctl enable --now netlab-memtune.service
+        if [ "$DRY" = 1 ]; then info "(dry-run) KSM birimi kurulacaktı"; else ok "KSM etkin (netlab-memtune.service; açılışta otomatik)"; fi
+    elif [ "$DRY" = 1 ]; then
+        info "[dry-run] systemd yok; KSM değerleri doğrudan yazılırdı (kalıcı değil)"
+    else
+        echo 1000 >/sys/kernel/mm/ksm/pages_to_scan || true
+        echo 50 >/sys/kernel/mm/ksm/sleep_millisecs || true
+        if echo 1 >/sys/kernel/mm/ksm/run 2>/dev/null; then
+            ok "KSM açıldı"
+        else
+            warn "KSM açılamadı."
+        fi
+        warn "systemd yok: KSM ayarı kalıcı değil; yeniden başlatınca tekrar çalıştırın."
+    fi
+
+    # zram: sıkıştırılmış bellek içi swap.
+    if grep -qs '^/dev/zram' /proc/swaps; then
+        ok "zram swap zaten etkin; atlandı"
+    elif [ -f "$ZRAM_CONF" ] && ! grep -qsF "$ZRAM_MARK" "$ZRAM_CONF" && grep -qsEv '^[[:space:]]*(#|$)' "$ZRAM_CONF"; then
+        # Elle düzenlenmiş (yorum dışı satırı olan) dosyaya dokunulmaz; paketin stok (tümü yorum) dosyası aşağıda yedeklenip yazılır.
+        warn "$ZRAM_CONF zaten var ve elle düzenlenmiş; üzerine yazılmadı. zram'ı elle yapılandırın (ALGO=zstd PERCENT=50 PRIORITY=100)."
+    elif [ "$SYSTEMD" = 0 ]; then
+        info "systemd yok: zram atlandı"
+    else
+        zram_ok=1
+        if ! dpkg -s zram-tools >/dev/null 2>&1; then
+            run env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq zram-tools || zram_ok=0
+        fi
+        if [ "$zram_ok" = 0 ]; then
+            warn "zram-tools kurulamadı; zram atlandı (RAM aşırı tahsisinde swap olmadan OOM riski)."
+        elif [ "$DRY" = 1 ]; then
+            info "[dry-run] $ZRAM_CONF <- ALGO=zstd PERCENT=50 PRIORITY=100; systemctl enable --now zramswap"
+        else
+            if [ -f "$ZRAM_CONF" ] && ! grep -qsF "$ZRAM_MARK" "$ZRAM_CONF"; then
+                cp -p "$ZRAM_CONF" "$ZRAM_CONF.netlab-yedek" && info "Stok $ZRAM_CONF yedeklendi: $ZRAM_CONF.netlab-yedek"
+            fi
+            printf '%s\nALGO=zstd\nPERCENT=50\nPRIORITY=100\n' "$ZRAM_MARK" >"$ZRAM_CONF"
+            systemctl enable zramswap >/dev/null 2>&1 || true
+            if systemctl restart zramswap; then
+                ok "zram swap etkin (zstd, RAM'in %50'si)"
+            else
+                warn "zramswap başlatılamadı; bakın: sudo journalctl -u zramswap -n 20 --no-pager"
+            fi
+        fi
     fi
 fi
 

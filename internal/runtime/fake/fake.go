@@ -55,6 +55,8 @@ type Runtime struct {
 	vm         bool // vm türü kabul edilir
 	readyDelay time.Duration
 	readyErr   error
+	resumeDly  time.Duration
+	resumeErr  error
 	binds      map[string][]string // Handle.ID -> bağlanan arayüzler
 	vncPeers   []net.Conn
 	usage      map[string]rt.Usage // Handle.ID -> SetUsage ile verilen değer
@@ -84,6 +86,11 @@ func WithReady(delay time.Duration, err error) Option {
 	return func(r *Runtime) { r.readyDelay, r.readyErr = delay, err }
 }
 
+// WithResume ResumeBoot için gecikme ve hata ayarlar.
+func WithResume(delay time.Duration, err error) Option {
+	return func(r *Runtime) { r.resumeDly, r.resumeErr = delay, err }
+}
+
 type node struct {
 	h     rt.Handle
 	spec  rt.NodeSpec
@@ -103,6 +110,7 @@ var (
 	_ rt.Runtime         = (*Runtime)(nil)
 	_ rt.InterfaceBinder = (*Runtime)(nil)
 	_ rt.ReadyWaiter     = (*Runtime)(nil)
+	_ rt.BootGate        = (*Runtime)(nil)
 	_ rt.VNCDialer       = (*Runtime)(nil)
 	_ rt.UsageProber     = (*Runtime)(nil)
 	_ rt.WarningSource   = (*Runtime)(nil)
@@ -308,6 +316,28 @@ func (r *Runtime) WaitReady(ctx context.Context, h rt.Handle) error {
 	err := r.begin(Call{Method: "WaitReady", Handle: h})
 	_, ok := r.nodes[h.ID]
 	d, rerr := r.readyDelay, r.readyErr
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return rt.ErrNotFound
+	}
+	if d > 0 {
+		select {
+		case <-time.After(d):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return rerr
+}
+
+// ResumeBoot WithResume ile ayarlanan gecikmeyi bekler, sonra ayarlı hatayı döner.
+func (r *Runtime) ResumeBoot(ctx context.Context, h rt.Handle) error {
+	err := r.begin(Call{Method: "ResumeBoot", Handle: h})
+	_, ok := r.nodes[h.ID]
+	d, rerr := r.resumeDly, r.resumeErr
 	r.mu.Unlock()
 	if err != nil {
 		return err
