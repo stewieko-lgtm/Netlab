@@ -4,6 +4,7 @@ import { BaseEdge, EdgeLabelRenderer, useInternalNode, type EdgeProps } from '@x
 import type { CableEdge as CableEdgeT } from '../model/flow'
 import { nodeIfaceLabel, useEditor } from '../store/editor'
 import { cableGeometry } from '../model/cable'
+import { impairLabel, isImpaired } from '../model/impair'
 import { NODE_CENTER } from './DeviceNode'
 
 function centerOf(n: { internals: { positionAbsolute: { x: number; y: number } } }): { x: number; y: number } {
@@ -23,6 +24,8 @@ function CableEdgeView({ id, source, target, data, selected }: EdgeProps<CableEd
   const bName = useEditor((s) => nodeIfaceLabel(s, target, data?.bIf ?? ''))
   const live = useEditor((s) => s.runtime.status === 'running')
   if (!sn || !tn) return null
+  const impaired = isImpaired(data?.impair)
+  const impLabel = impairLabel(data?.impair)
 
   const a = centerOf(sn)
   const b = centerOf(tn)
@@ -31,7 +34,18 @@ function CableEdgeView({ id, source, target, data, selected }: EdgeProps<CableEd
 
   return (
     <>
-      <BaseEdge id={id} path={path} className={`cable${live ? ' is-live' : ''}${selected ? ' is-selected' : ''}`} interactionWidth={22} />
+      <BaseEdge id={id} path={path} className={`cable${live ? ' is-live' : ''}${selected ? ' is-selected' : ''}${impaired ? ' is-impaired' : ''}`} interactionWidth={22} />
+      {impaired && (
+        <EdgeLabelRenderer>
+          <span
+            className="cable-label cable-impair"
+            title="Bağlantı bozma"
+            style={{ transform: `translate(-50%, -50%) translate(${(la.x + lb.x) / 2}px, ${(la.y + lb.y) / 2}px)` }}
+          >
+            {impLabel}
+          </span>
+        </EdgeLabelRenderer>
+      )}
       {!tooClose && (
         <EdgeLabelRenderer>
           <span className={`cable-label${selected ? ' is-selected' : ''}`} style={{ transform: `translate(-50%, -50%) translate(${la.x}px, ${la.y}px)` }}>

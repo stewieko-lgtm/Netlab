@@ -9,12 +9,14 @@ import (
 	"hash/fnv"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/stewieko-lgtm/netlab/internal/day0"
 	"github.com/stewieko-lgtm/netlab/internal/model"
 	"github.com/stewieko-lgtm/netlab/internal/netplumb"
 	rt "github.com/stewieko-lgtm/netlab/internal/runtime"
@@ -361,5 +363,65 @@ func (m *Manager) watchVMs(e *entry, topo *model.Topology) {
 	sort.Slice(vms, func(i, j int) bool { return vms[i].ID < vms[j].ID })
 	for _, n := range vms {
 		m.watchNodeVM(e, n)
+	}
+}
+
+// day0MediaTimeout medya üretim araçlarının toplam süre sınırıdır.
+const day0MediaTimeout = 60 * time.Second
+
+// attachDay0Media vm düğümünün Node.Day0 metninden day-0 medyasını üretir ve
+// runtime'a rt.ConfigMediaSetter ile bağlar. Runtime.Create'ten sonra, Start'tan önce çağrılır
+// (medya düğüm dizininin altındaki day0/ içindedir; düğümle birlikte silinir).
+// Her başlatmada yeniden üretilir. Hatalar uyarıdır, başlatmayı engellemez.
+// Not: kalıcı diskli VM'ler day-0'ı yalnızca ilk açılışta uygular.
+func (m *Manager) attachDay0Media(ctx context.Context, e *entry, topo *model.Topology, n model.Node, h rt.Handle, spec *rt.VMSpec) {
+	if spec == nil {
+		return
+	}
+	if strings.TrimSpace(n.Day0) == "" {
+		return
+	}
+	method, _, ok := day0.Skeleton(string(model.KindVM), spec.Template)
+	if !ok || method == "" {
+		m.warn(e, "%s: %s şablonu day0'ı desteklemiyor; day0 yok sayıldı", n.ID, spec.Template)
+		return
+	}
+	dp, ok := m.rt.(rt.NodeDirProvider)
+	if !ok {
+		m.warn(e, "%s: day0 medyası bu runtime ile üretilemiyor", n.ID)
+		return
+	}
+	m.mu.Lock()
+	var mgmtIP string
+	if e.state.Mgmt != nil {
+		mgmtIP = e.state.Mgmt.Hosts[n.ID]
+	}
+	m.mu.Unlock()
+	text, err := day0.Render(n.Day0, day0Data(topo, n, mgmtIP))
+	if err != nil {
+		m.warn(e, "%s: day0 uygulanmadı: %v", n.ID, err)
+		return
+	}
+	host := n.Name
+	if !hostNameRe.MatchString(host) {
+		host = n.ID
+	}
+	ctx, cancel := context.WithTimeout(ctx, day0MediaTimeout)
+	defer cancel()
+	dir := filepath.Join(dp.NodeDir(topo.ID, n.ID), "day0")
+	path, format, iface, err := day0.BuildMedia(ctx, day0.MediaMethod(method), text, host, dir, day0.LookupMediaTools())
+	if err != nil {
+		m.warn(e, "%s: day0 medyası üretilemedi: %v", n.ID, err)
+		return
+	}
+	// Medya runtime'a açıkça bildirilir (doğrulama ve kalıcı spec orada yapılır);
+	// çağıranın spec işaretçisini değiştirmeye güvenilmez.
+	setter, ok := m.rt.(rt.ConfigMediaSetter)
+	if !ok {
+		m.warn(e, "%s: day0 medyası bu runtime'a bağlanamıyor; day0 yok sayıldı", n.ID)
+		return
+	}
+	if err := setter.SetConfigMedia(ctx, h, &rt.ConfigMedia{Path: path, Format: format, Iface: iface}); err != nil {
+		m.warn(e, "%s: day0 medyası bağlanamadı: %v", n.ID, err)
 	}
 }

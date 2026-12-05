@@ -183,6 +183,15 @@ func TestDoctorFailures(t *testing.T) {
 				return "/usr/bin/" + b, nil
 			}
 		}, []string{"⚠ qemu-system-x86_64 bulunamadı", "⚠ qemu-img bulunamadı", "sudo apt install qemu-system-x86 qemu-utils"}, 0},
+		{"day0 araçları yok", func(e *env, _ string) {
+			e.LookPath = func(b string) (string, error) {
+				switch b {
+				case "genisoimage", "mkisofs", "xorriso", "mkfs.vfat", "/usr/sbin/mkfs.vfat", "mcopy":
+					return "", errors.New("yok")
+				}
+				return "/usr/bin/" + b, nil
+			}
+		}, []string{"⚠ genisoimage (mkisofs/xorriso) bulunamadı", "⚠ mkfs.vfat/mcopy bulunamadı", "dosfstools mtools"}, 0},
 		{"kvm yok", func(e *env, _ string) {
 			st := e.Stat
 			e.Stat = func(p string) (os.FileInfo, error) {

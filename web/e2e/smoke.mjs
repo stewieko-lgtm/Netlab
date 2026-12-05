@@ -33,7 +33,10 @@ function freePort() {
       s.close(() => resolve(port))
     })
     s.on('error', reject)
-  })
+  }).then((port) =>
+    // VM web proxy aralığı (40000-40099) dinleme portu olarak reddedilir.
+    port >= 40000 && port <= 40099 ? freePort() : port,
+  )
 }
 
 const step = (m) => console.log(`\n== ${m}`)
@@ -166,7 +169,7 @@ async function main() {
   await page.getByLabel('eth0 IPv4').fill('10.1.2.10/24')
   await page.getByLabel('Varsayılan ağ geçidi').fill('10.1.2.1')
   await page.locator('.react-flow__edge').first().locator('path.react-flow__edge-interaction').click({ force: true })
-  await page.getByText('A ucu').waitFor()
+  await page.getByText('A ucu', { exact: true }).waitFor()
   await shot('05-ip-ve-kablo-secili')
 
   step('Kaydet ve yenile')
@@ -183,7 +186,7 @@ async function main() {
   await shot('06-yenileme-sonrasi')
 
   step('Başlat')
-  await page.getByRole('button', { name: 'Başlat' }).click()
+  await page.getByRole('button', { name: 'Başlat', exact: true }).first().click()
   await page.waitForFunction(() => document.querySelectorAll('.dnode.status-running').length === 3, null, { timeout: 90000 })
   await page.getByRole('status', { name: 'Durum: Çalışıyor' }).first().waitFor()
   await page.getByText('Düzenlemek için durdurun').first().waitFor()
@@ -199,7 +202,7 @@ async function main() {
   await page.getByRole('button', { name: 'Koyu temaya geç' }).click()
 
   step('Durdur')
-  await page.getByRole('button', { name: 'Durdur' }).click()
+  await page.getByRole('button', { name: 'Durdur', exact: true }).first().click()
   await page.waitForFunction(
     () => document.querySelectorAll('.dnode.status-stopped').length === 3 && !document.querySelector('.lock-hint'),
     null,

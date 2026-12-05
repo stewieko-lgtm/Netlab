@@ -419,6 +419,9 @@ func (m *Manager) startNode(ctx context.Context, e *entry, topo *model.Topology,
 	}
 	m.logStep(topo.ID, "düğüm oluşturuldu", tn, "dugum", n.ID)
 	m.setNode(e, n.ID, func(s *NodeState) { s.Handle = h }) // geri alma için hemen kaydet
+	if n.Kind == model.KindVM {
+		m.attachDay0Media(ctx, e, topo, n, h, spec) // medya düğüm dizininde; Create'ten sonra
+	}
 	startErr := m.rt.Start(ctx, h)
 	// Uyarılar başarısız başlatmada da alınır (birikmesinler).
 	if ws, ok := m.rt.(rt.WarningSource); ok {

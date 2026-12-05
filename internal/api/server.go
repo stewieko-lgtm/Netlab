@@ -57,6 +57,8 @@ type Options struct {
 	Templates *templates.Cat
 	// MaxUploadBytes tek yüklemenin en büyük boyutudur (0 = sınırsız).
 	MaxUploadBytes int64
+	// TempDir lab zip içe aktarma geçici dosyalarının dizinidir (boş ise os.TempDir).
+	TempDir string
 	// WebProxy VM web arayüzü TCP proxy havuzudur (nil ise web ucu 503 döner).
 	// Lab durunca/yıkılınca havuzdaki lab portları Server tarafından kapatılır.
 	WebProxy *webproxy.Pool

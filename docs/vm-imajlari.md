@@ -141,3 +141,50 @@ yönetim için bir arayüzünü ayrı bir PC/anahtara bağlayıp o ağdan erişi
   ilk bakılacak yerdir.
 - **Grafik konsol (VNC):** ISE ve Junos Space gibi sihirbazlı kurulumlarda ya da genel Linux'ta, konsol türünü
   Inspector'dan **VNC** seçin; tarayıcıda noVNC ile grafik konsol açılır (ek istemci gerekmez).
+
+## 6. VM day-0 yapılandırması
+
+Düğümün Day-0 alanı doluysa ve şablon destekliyorsa NetLab metni (`{{.Hostname}}`, `{{.MgmtIP}}`,
+`{{range .Interfaces}}` ... alanlarıyla) işler, küçük bir yapılandırma medyası üretir ve VM'e **salt okunur**
+ek sürücü olarak takar. Medya `<vms>/<lab>/<düğüm>/day0/` altındadır (düğümle birlikte silinir) ve her
+başlatmada yeniden üretilir. Araçlar: `genisoimage` (ISO), `dosfstools` + `mtools` (FAT);
+`netlab install` bunları kurar, `netlab doctor` denetler. Araç eksikse ya da şablon desteklemiyorsa
+deploy bozulmaz, uyarı verilir ve medya takılmaz.
+
+**Önemli:** Kalıcı diskli VM'ler (overlay diski korunur) day-0'ı çoğunlukla yalnızca **ilk açılışta**
+uygular; sonraki başlatmalarda konuk işletim sistemi yapılandırmayı yeniden okumaz. Day-0'ı değiştirdikten
+sonra uygulamak için **Diski sıfırla** gerekir (bkz. [kullanim.md](kullanim.md#12-kalıcı-diskler-ve-sıfırlama)).
+
+| Şablon | Yöntem | Dosya / etiket | Arayüz | Doğrulama |
+|---|---|---|---|---|
+| vJunos-switch, vJunos-router | `junos-usb` | FAT kökünde `juniper.conf` | usb | doğrulanmadı (vrnetlab/Juniper belgelerindeki USB yaklaşımı, bellekten) |
+| vSRX | `configdrive` | ISO etiket `config-2`, `openstack/latest/user_data` (Junos yapılandırması) | cdrom | doğrulanmadı |
+| Cisco ASAv | `asav-iso` | ISO kökünde `day0-config` | cdrom | doğrulanmadı |
+| Cisco FTDv | `asav-iso` | `day0-config` (JSON) | cdrom | doğrulanmadı (FTDv KVM'de cloud-init biçimi gerekebilir) |
+| Cisco C8000V | `iosxe-iso` | ISO kökünde `iosxe_config.txt` | cdrom | doğrulanmadı |
+| Cisco C9800-CL | `iosxe-iso` | `iosxe_config.txt` | cdrom | doğrulanmadı |
+| Cisco XRv 9000 | `iosxr-iso` | ISO kökünde `iosxr_config.txt` | cdrom | doğrulanmadı |
+| Cisco IOSv / IOSvL2 | `iosv-disk` | FAT kökünde `ios_config.txt` (ikinci disk) | disk | doğrulanmadı |
+| Palo Alto VM-Series | `panos-iso` | ISO etiket `bootstrap`; `config/init-cfg.txt` (veya `config/bootstrap.xml`) | cdrom | doğrulanmadı |
+| FortiGate | `configdrive` | ISO etiket `config-2`, `openstack/latest/user_data` | cdrom | doğrulanmadı |
+| Linux VM (cloud-init) | `nocloud` | ISO etiket `cidata`, `user-data` + `meta-data` | cdrom | cloud-init belgesine uygun; mevcut kurulumla denenmedi |
+| Nexus 9000v | desteklenmiyor | POAP kullanır | - | - |
+| Arista vEOS | desteklenmiyor | flash'ta `startup-config` gerekir | - | - |
+| MikroTik CHR | desteklenmiyor | cloud-init/config-drive yok | - | - |
+| Aruba CX, Huawei CE/NE | desteklenmiyor | bilinen bir medya yöntemi yok | - | - |
+| Windows | desteklenmiyor | cloudbase-init imaja kurulu olmalı; kurulum ISO akışıyla uyuşmaz | - | - |
+| Check Point Gaia | desteklenmiyor | kurulum ISO'su; cloud-init desteği doğrulanmadı | - | - |
+| Cisco ISE, FMCv, Junos Space | desteklenmiyor | kurulum sihirbazı / belirsiz | - | - |
+
+`GET /api/devicetypes` VM girişlerinde `day0Method` alanını (boşsa desteklenmez), 
+`GET /api/day0/skeleton?kind=vm&template=<id>` şablonun başlangıç metnini döndürür.
+
+## 7. Kalıcı disk ve snapshot notları
+
+- VM'in qcow2 overlay'i ve (UEFI'li ise) `OVMF_VARS` dosyası lab durunca korunur; **Diski sıfırla** ikisini ve tüm
+  snapshot'ları siler. Imaj değişirse "disk farklı bir imajdan oluşturulmuş" hatası alınır; çözüm yine **Diski sıfırla**.
+- Kalıcı diskin bağlı olduğu imaj **İmajlar** sayfasından silinemez.
+- Snapshot: çalışan VM'de bellek dahil (canlı), durmuş VM'de yalnız disk. UEFI'li VM'lerde canlı snapshot yoktur;
+  yalnız disk snapshot'ına çalışırken dönülemez. Lab zip dışa aktarmada snapshot'lar taşınmaz.
+- Day-0 medyası kalıcı disklerle çelişmez: medya her başlatmada yeniden üretilir, ancak konuk çoğunlukla yalnızca
+  ilk açılışta okur (bkz. §6). Ayrıntı: [kullanim.md](kullanim.md#13-snapshotlar-yalnızca-vm).

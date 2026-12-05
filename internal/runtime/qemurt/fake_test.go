@@ -8,7 +8,9 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -328,14 +330,21 @@ func TestOwnedPidExactDir(t *testing.T) {
 	if err := os.MkdirAll(b.Dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Kendi sürecimizin cmdline'ı yok; sleep ile n10 pidfile'ını argüman veren süreç başlat.
-	cmd := exec.Command("sleep", "30", b.PidFile())
+	// n10 pidfile'ını argüman olarak taşıyan, kendiliğinden çıkmayan bir süreç başlat
+	// (eskiden "sleep 30 <yol>" geçersiz aralık yüzünden hemen çıkıp zombiye dönüyordu).
+	cmd := exec.Command("sh", "-c", "while :; do sleep 1; done", "netlab-test", b.PidFile())
 	if err := cmd.Start(); err != nil {
 		t.Skip(err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	_ = os.WriteFile(b.PidFile(), []byte(fmt.Sprint(cmd.Process.Pid)), 0o644)
-	for i := 0; i < 1000 && ownedPid(b) == 0; i++ { // exec tamamlanana dek bekle
+	// /proc/<pid>/cmdline beklenen argümanı içerene kadar (en çok 15 sn) yokla.
+	cmdlinePath := fmt.Sprintf("/proc/%d/cmdline", cmd.Process.Pid)
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if cl, err := os.ReadFile(cmdlinePath); err == nil && cmdlineHasPath(cl, b.PidFile()) {
+			break
+		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	_ = os.MkdirAll(a.Dir, 0o755)
@@ -345,5 +354,74 @@ func TestOwnedPidExactDir(t *testing.T) {
 	}
 	if ownedPid(a) != 0 {
 		t.Error("n1, n10'un sürecini sahiplenmemeli")
+	}
+}
+
+func TestSockDirFor(t *testing.T) {
+	oldBase := sockBase
+	sockBase = "/run/x"
+	sockBaseOnce = sync.Once{}
+	defer func() { sockBase = oldBase; sockBaseOnce = sync.Once{} }()
+	short := "/v/lab/n1"
+	if sockDirFor(short) != short {
+		t.Errorf("kısa yol değişmemeli")
+	}
+	long := "/" + strings.Repeat("a", 120) + "/lab/n1"
+	sd := sockDirFor(long)
+	if !strings.HasPrefix(sd, "/run/x/") || sd != sockDirFor(long) || sd == sockDirFor(long+"2") {
+		t.Errorf("uzun yol: %q", sd)
+	}
+	p := Paths{Dir: long, SockDir: sd}
+	if len(p.SerialSock()) > 107 || p.PidFile() != long+"/qemu.pid" {
+		t.Errorf("yollar: %q %q", p.SerialSock(), p.PidFile())
+	}
+}
+
+// Uzun DataDir: soketler kısa dizinde; VM açılır, seri konsol çalışır, Remove temizler.
+func TestLongVMsDirUsesShortSockets(t *testing.T) {
+	r, spec, _ := fakeEnv(t)
+	short, err := os.MkdirTemp("/tmp", "nlsock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(short) })
+	oldBase := sockBase
+	sockBase = short
+	sockBaseOnce = sync.Once{}
+	t.Cleanup(func() { sockBase = oldBase; sockBaseOnce = sync.Once{} })
+
+	long := filepath.Join(t.TempDir(), strings.Repeat("uzun-dizin-", 10)) // > 108 bayt
+	opt := r.opt
+	opt.VMsDir = long
+	r = New(opt)
+	ctx := context.Background()
+	h, err := r.Create(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Remove(ctx, h) })
+	dir := r.dirFor(spec.LabID, spec.NodeID)
+	if len(filepath.Join(dir, "serial.sock")) <= 108 {
+		t.Fatalf("test yolu yeterince uzun değil: %d", len(dir))
+	}
+	if err := r.Start(ctx, h); err != nil {
+		t.Fatalf("uzun yolda Start: %v", err)
+	}
+	v, _ := r.get(h)
+	sd := v.paths.sockDir()
+	if sd == dir || !strings.HasPrefix(sd, short) {
+		t.Fatalf("soket dizini kısa olmalı: %q", sd)
+	}
+	p, err := r.AttachPTY(ctx, h, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readUntil(t, p, "login:")
+	p.Close()
+	if err := r.Remove(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(sd); err == nil {
+		t.Error("soket dizini Remove ile silinmeli")
 	}
 }

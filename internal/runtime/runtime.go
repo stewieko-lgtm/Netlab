@@ -60,6 +60,21 @@ type VMSpec struct {
 	VNC               bool
 	ReadyRegex        string
 	RequiresKVM       bool
+	// ConfigMedia day-0 yapılandırma medyasıdır (nil = yok); salt okunur takılır.
+	ConfigMedia *ConfigMedia `json:"configMedia,omitempty"`
+}
+
+// ConfigMedia VM'e ek olarak takılan day-0 medyasıdır.
+type ConfigMedia struct {
+	Path   string // mutlak yol
+	Format string // "raw" | "iso"
+	Iface  string // "cdrom" | "usb" | "disk"
+}
+
+// NodeDirProvider isteğe bağlıdır: runtime'ın düğüme ait çalışma dizinini verir
+// (düğüm silinince birlikte silinir; day-0 medyası burada üretilir).
+type NodeDirProvider interface {
+	NodeDir(labID, nodeID string) string
 }
 
 // MgmtIfName VM yönetim arayüzünün lab tarafındaki adıdır.
@@ -200,6 +215,30 @@ func validateSpec(s NodeSpec) error {
 	return fmt.Errorf("runtime: bilinmeyen tür %q", s.Kind)
 }
 
+// ValidateConfigMedia day-0 medyasının yol/biçim/arayüz kurallarını denetler.
+func ValidateConfigMedia(cm *ConfigMedia) error {
+	if cm == nil {
+		return errors.New("runtime: vm day0 medyası nil")
+	}
+	if !filepath.IsAbs(cm.Path) {
+		return fmt.Errorf("runtime: vm day0 medya yolu %q mutlak olmalı", cm.Path)
+	}
+	if strings.Contains(cm.Path, ",") || hasControl(cm.Path) {
+		return errors.New("runtime: vm day0 medya yolu virgül ya da kontrol karakteri içeremez")
+	}
+	switch cm.Format {
+	case "raw", "iso":
+	default:
+		return fmt.Errorf("runtime: vm day0 medya biçimi %q bilinmiyor", cm.Format)
+	}
+	switch cm.Iface {
+	case "cdrom", "usb", "disk":
+	default:
+		return fmt.Errorf("runtime: vm day0 medya arayüzü %q bilinmiyor", cm.Iface)
+	}
+	return nil
+}
+
 // ValidateVMSpec VM'e özgü alanları doğrular.
 func ValidateVMSpec(v *VMSpec) error {
 	if v == nil {
@@ -263,6 +302,11 @@ func ValidateVMSpec(v *VMSpec) error {
 	}
 	if strings.Contains(v.ImagePath, ",") || hasControl(v.ImagePath) {
 		return errors.New("runtime: vm imaj yolu virgül ya da kontrol karakteri içeremez")
+	}
+	if v.ConfigMedia != nil {
+		if err := ValidateConfigMedia(v.ConfigMedia); err != nil {
+			return err
+		}
 	}
 	switch v.ImageFormat {
 	case "qcow2", "raw", "vmdk", "iso":

@@ -36,7 +36,14 @@ export class EventsClient {
     }
     ws.onmessage = (ev: MessageEvent) => {
       try {
-        this.h.onMessage(JSON.parse(String(ev.data)) as WsMessage)
+        const m = JSON.parse(String(ev.data)) as WsMessage & { event?: string }
+        // Sunucu normal kapanıştan önce {"event":"end"} gönderir: istemci kapatır
+        // (çift kapanış çerçevesini önler), onclose yeniden bağlanmayı yönetir.
+        if (m && m.event === 'end' && !('kind' in m)) {
+          ws.close(1000)
+          return
+        }
+        this.h.onMessage(m)
       } catch {
         /* bozuk mesaj yok sayılır */
       }

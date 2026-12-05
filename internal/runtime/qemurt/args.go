@@ -21,12 +21,22 @@ type Paths struct {
 	// yazılabilir VARS kopyası VM dizinindeki OVMF_VARS.fd'dir.
 	OVMFCode string
 	Hash     [2]byte
+	// SockDir unix soketlerinin (serial/monitor/vnc) dizinidir; boşsa Dir. Düğüm
+	// dizini uzunsa sun_path sınırı (108 bayt) yüzünden kısa bir dizin kullanılır (sockdir.go).
+	SockDir string
+}
+
+func (p Paths) sockDir() string {
+	if p.SockDir != "" {
+		return p.SockDir
+	}
+	return p.Dir
 }
 
 func (p Paths) PidFile() string    { return filepath.Join(p.Dir, "qemu.pid") }
-func (p Paths) SerialSock() string { return filepath.Join(p.Dir, "serial.sock") }
-func (p Paths) MonSock() string    { return filepath.Join(p.Dir, "mon.sock") }
-func (p Paths) VNCSock() string    { return filepath.Join(p.Dir, "vnc.sock") }
+func (p Paths) SerialSock() string { return filepath.Join(p.sockDir(), "serial.sock") }
+func (p Paths) MonSock() string    { return filepath.Join(p.sockDir(), "mon.sock") }
+func (p Paths) VNCSock() string    { return filepath.Join(p.sockDir(), "vnc.sock") }
 func (p Paths) LogFile() string    { return filepath.Join(p.Dir, "qemu.log") }
 func (p Paths) OVMFVars() string   { return filepath.Join(p.Dir, "OVMF_VARS.fd") }
 
@@ -123,6 +133,7 @@ func BuildArgs(spec *rt.VMSpec, p Paths, accel string) []string {
 		a = append(a, "-drive", "file="+qesc(p.ISO)+",media=cdrom,readonly=on,if=ide",
 			"-boot", "order=cd,once=d")
 	}
+	a = append(a, day0Args(spec, bus)...)
 	if spec.MgmtNIC {
 		a = append(a,
 			"-netdev", "tap,id=nm,ifname="+mgmtTap+",script=no,downscript=no",
@@ -141,4 +152,46 @@ func BuildArgs(spec *rt.VMSpec, p Paths, accel string) []string {
 			"-device", model+",netdev="+id+",mac="+dataMAC(p.Hash, i))
 	}
 	return append(a, spec.ExtraArgs...)
+}
+
+// day0Args day-0 medyası için salt okunur sürücü argümanlarını üretir (savevm
+// salt okunur sürücüleri engellemez). Medya yoksa nil.
+func day0Args(spec *rt.VMSpec, bus string) []string {
+	cm := spec.ConfigMedia
+	if cm == nil {
+		return nil
+	}
+	f := qesc(cm.Path)
+	switch cm.Iface {
+	case "cdrom":
+		return []string{"-drive", "file=" + f + ",id=day0,format=raw,media=cdrom,readonly=on,if=ide"}
+	case "usb":
+		var a []string
+		dev := "usb-storage,drive=day0"
+		hasXHCI := false
+		for _, x := range spec.ExtraArgs {
+			if strings.Contains(x, "xhci") {
+				hasXHCI = true
+			}
+		}
+		if !hasXHCI {
+			a = append(a, "-device", "qemu-xhci,id=day0xhci")
+			dev += ",bus=day0xhci.0"
+		}
+		return append(a,
+			"-drive", "if=none,id=day0,format=raw,file="+f+",readonly=on",
+			"-device", dev)
+	case "disk":
+		switch bus {
+		case "scsi":
+			return []string{"-drive", "if=none,id=day0,format=raw,file=" + f + ",readonly=on",
+				"-device", "scsi-hd,drive=day0,bus=scsi0.0"}
+		case "sata":
+			return []string{"-drive", "if=none,id=day0,format=raw,file=" + f + ",readonly=on",
+				"-device", "ide-hd,drive=day0,bus=ahci.1"}
+		default:
+			return []string{"-drive", "file=" + f + ",id=day0,if=" + bus + ",format=raw,readonly=on"}
+		}
+	}
+	return nil
 }

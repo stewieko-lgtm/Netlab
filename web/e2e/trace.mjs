@@ -33,7 +33,10 @@ function freePort() {
       s.close(() => resolve(port))
     })
     s.on('error', reject)
-  })
+  }).then((port) =>
+    // VM web proxy aralığı (40000-40099) dinleme portu olarak reddedilir.
+    port >= 40000 && port <= 40099 ? freePort() : port,
+  )
 }
 
 const step = (m) => console.log(`\n== ${m}`)
@@ -114,7 +117,7 @@ async function main() {
   assert((await page.locator('.empty-ifaces summary').first().innerText()).includes('boş arayüz'), 'boş arayüzler katlanmalı')
 
   step('Başlat')
-  await page.getByRole('button', { name: 'Başlat' }).click()
+  await page.getByRole('button', { name: 'Başlat', exact: true }).first().click()
   await page.waitForFunction(() => document.querySelectorAll('.dnode.status-running').length === 3, null, { timeout: 90000 })
   await page.getByText('Çalışırken salt okunur').first().waitFor()
   assert((await page.locator('.lock-note').count()) === 0, 'sarı kutu kalkmalı')
@@ -340,7 +343,7 @@ async function main() {
   await ctx4.close()
 
   step('Durdur: konsol bağlantısı kapanır')
-  await page.getByRole('button', { name: 'Durdur' }).click()
+  await page.getByRole('button', { name: 'Durdur', exact: true }).first().click()
   await page.waitForFunction(() => document.querySelectorAll('.dnode.status-stopped').length === 3, null, { timeout: 60000 })
   await tabPc1.click()
   await page.locator('[data-testid="console-pc1"][data-state="closed"]').waitFor({ timeout: 10000 })

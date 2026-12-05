@@ -31,6 +31,9 @@ var (
 	_ rt.UsageProber     = (*Router)(nil)
 	_ rt.DiskPorter      = (*Router)(nil)
 	_ rt.WarningSource   = (*Router)(nil)
+
+	_ rt.DiskExportPlanner = (*Router)(nil)
+	_ rt.ConfigMediaSetter = (*Router)(nil)
 )
 
 // New byKind eşlemesinden bir Router kurar. En az bir runtime gerekir; aynı
@@ -181,6 +184,18 @@ func (r *Router) BindInterface(ctx context.Context, h rt.Handle, ifName string) 
 		return b.BindInterface(ctx, h, ifName)
 	}
 	return nil
+}
+
+// SetConfigMedia altta yatan runtime destekliyorsa iletir, yoksa rt.ErrUnsupported döner.
+func (r *Router) SetConfigMedia(ctx context.Context, h rt.Handle, m *rt.ConfigMedia) error {
+	x, err := r.pick(h)
+	if err != nil {
+		return err
+	}
+	if c, ok := x.(rt.ConfigMediaSetter); ok {
+		return c.SetConfigMedia(ctx, h, m)
+	}
+	return rt.ErrUnsupported
 }
 
 // WaitReady altta yatan runtime destekliyorsa iletir, yoksa no-op'tur.
@@ -339,6 +354,21 @@ func (r *Router) ExportDisk(ctx context.Context, lab, node string) (string, stri
 		return "", "", nil, err
 	}
 	return d.ExportDisk(ctx, lab, node)
+}
+
+// PlanExport VM runtime'ı planlamayı desteklemiyorsa rt.ErrPlanUnsupported döner.
+func (r *Router) PlanExport(ctx context.Context, lab, node string) (rt.DiskExportPlan, error) {
+	if d, ok := r.byKind[model.KindVM].(rt.DiskExportPlanner); ok {
+		return d.PlanExport(ctx, lab, node)
+	}
+	return rt.DiskExportPlan{}, rt.ErrPlanUnsupported
+}
+
+func (r *Router) ExportFreeBytes() int64 {
+	if d, ok := r.byKind[model.KindVM].(rt.DiskExportPlanner); ok {
+		return d.ExportFreeBytes()
+	}
+	return -1
 }
 
 func (r *Router) ImportDisk(ctx context.Context, lab, node, src, backingPath string) error {

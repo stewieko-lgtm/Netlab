@@ -19,6 +19,10 @@ ev laboratuvarında Cisco/GNS3 kurmadan ağ denemek için tasarlandı.
 - Tarayıcıda konsol (xterm.js): PC'de `bash`, yönlendiricide `vtysh`
 - Paket İzi paneli: ping/traceroute paketleri kablo üzerinde renkli noktalarla canlı akar
 - VM cihazlar: kendi imajlarınızla Juniper vJunos/vSRX, Cisco IOSv/C8000V/ISE, MikroTik CHR, FortiGate ve genel Linux ([ayrıntı](docs/vm-imajlari.md))
+- Kalıcı VM diskleri ve VM snapshot'ları (bellek dahil canlı snapshot); düğüm başına başlat/durdur/yeniden başlat
+- Day-0 başlangıç yapılandırması (FRR, kabuk betiği, VM medyaları)
+- Link bozma (gecikme, jitter, kayıp, hız) ve paket yakalama (pcap indirme, Wireshark'a canlı aktarım)
+- Notlar ve şekiller, PNG/SVG dışa aktarma, kaynak göstergesi, lab zip dışa/içe aktarma ([ayrıntı](docs/kullanim.md))
 - Lab'ları kaydet / aç; koyu ve açık tema; parola korumalı arayüz
 - Tek binary, Docker dışında bağımlılık yok
 

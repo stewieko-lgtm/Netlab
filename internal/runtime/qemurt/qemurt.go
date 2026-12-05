@@ -76,6 +76,8 @@ var (
 	_ rt.ReadyWaiter     = (*Runtime)(nil)
 	_ rt.VNCDialer       = (*Runtime)(nil)
 
+	_ rt.ConfigMediaSetter = (*Runtime)(nil)
+
 	nsNameRe = regexp.MustCompile(`^nl[0-9a-f]{8}v[0-9a-f]{4}$`)
 	safeRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$`)
 )
@@ -110,7 +112,7 @@ func (r *Runtime) dirFor(labID, nodeID string) string {
 
 func (r *Runtime) pathsFor(labID, nodeID string, spec *rt.VMSpec) Paths {
 	dir := r.dirFor(labID, nodeID)
-	p := Paths{Node: nodeID, Dir: dir, Hash: nodeHash(labID, nodeID)}
+	p := Paths{Node: nodeID, Dir: dir, Hash: nodeHash(labID, nodeID), SockDir: sockDirFor(dir)}
 	if spec != nil && spec.Firmware == "uefi" {
 		p.OVMFCode, _, _ = findOVMF() // yoksa Create/Start açık hata verir
 	}
@@ -133,6 +135,9 @@ func (r *Runtime) Create(ctx context.Context, spec rt.NodeSpec) (rt.Handle, erro
 	if r.opt.VMsDir == "" {
 		return rt.Handle{}, errors.New("qemurt: VMsDir ayarlanmamış")
 	}
+	// Çağıranın VMSpec'iyle bellek paylaşılmaz (SetConfigMedia kendi kopyasını günceller).
+	vmCopy := *spec.VM
+	spec.VM = &vmCopy
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	dir := r.dirFor(spec.LabID, spec.NodeID)
@@ -210,6 +215,41 @@ func (r *Runtime) Create(ctx context.Context, spec rt.NodeSpec) (rt.Handle, erro
 	}
 	r.vms[name] = &vm{name: name, spec: spec, paths: p}
 	return rt.Handle{LabID: spec.LabID, NodeID: spec.NodeID, ID: name, Runtime: "qemu"}, nil
+}
+
+// SetConfigMedia oluşturulmuş (henüz çalışmayan) düğümün day-0 medyasını
+// doğrulayıp bellekteki spec'e ve spec.json'a birlikte yazar (nil: medyayı kaldırır).
+// Medya düğüm dizini altında olmalıdır. VM çalışıyorsa rt.ErrBusy döner.
+func (r *Runtime) SetConfigMedia(ctx context.Context, h rt.Handle, m *rt.ConfigMedia) error {
+	v, err := r.get(h)
+	if err != nil {
+		return err
+	}
+	var cp *rt.ConfigMedia
+	if m != nil {
+		if err := rt.ValidateConfigMedia(m); err != nil {
+			return err
+		}
+		dir := filepath.Clean(r.dirFor(h.LabID, h.NodeID)) + string(filepath.Separator)
+		if !strings.HasPrefix(filepath.Clean(m.Path), dir) {
+			return fmt.Errorf("qemurt: day0 medyası düğüm dizini dışında: %q", m.Path)
+		}
+		c := *m
+		cp = &c
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.running() != 0 {
+		return rt.ErrBusy
+	}
+	old := v.spec.VM.ConfigMedia
+	v.spec.VM.ConfigMedia = cp
+	b, _ := json.MarshalIndent(stored{NS: v.name, Spec: v.spec}, "", " ")
+	if err := os.WriteFile(filepath.Join(r.dirFor(h.LabID, h.NodeID), "spec.json"), b, 0o644); err != nil {
+		v.spec.VM.ConfigMedia = old
+		return err
+	}
+	return nil
 }
 
 // newNamedNS isimli netns oluşturur ve lo'yu up yapar (netnsrt deseni).
@@ -443,6 +483,9 @@ func (r *Runtime) Start(ctx context.Context, h rt.Handle) error {
 		return err
 	}
 	p := v.paths
+	if err := ensureSockDir(p); err != nil {
+		return err
+	}
 	for _, f := range []string{p.SerialSock(), p.MonSock(), p.VNCSock(), p.PidFile()} {
 		_ = os.Remove(f)
 	}
@@ -588,6 +631,7 @@ func (r *Runtime) Remove(ctx context.Context, h rt.Handle) error {
 		if err := os.RemoveAll(v.paths.Dir); err != nil {
 			rerr = errors.Join(rerr, err)
 		}
+		removeSockDir(v.paths.Dir)
 		_ = os.Remove(filepath.Dir(v.paths.Dir)) // boş lab dizini
 		r.mu.Lock()
 		delete(r.vms, h.ID)

@@ -20,6 +20,7 @@ import (
 	"github.com/stewieko-lgtm/netlab/internal/config"
 	"github.com/stewieko-lgtm/netlab/internal/images"
 	"github.com/stewieko-lgtm/netlab/internal/lab"
+	"github.com/stewieko-lgtm/netlab/internal/labzip"
 	"github.com/stewieko-lgtm/netlab/internal/model"
 	rt "github.com/stewieko-lgtm/netlab/internal/runtime"
 	"github.com/stewieko-lgtm/netlab/internal/runtime/docker"
@@ -125,6 +126,17 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 	}
 	lib.DiskInUse = qemuRT.DisksUsingImage
 	lib.CleanupStale(7 * 24 * time.Hour)
+	// Çöken süreçlerden kalan lab zip geçici girdileri (açılışta hiçbir istek
+	// çalışmadığından 1 saatlik eşik güvenlidir).
+	sweepLabzipTmp := func(maxAge time.Duration) {
+		now := time.Now()
+		n := labzip.SweepStale(filepath.Join(cfg.DataDir, "tmp"), labzip.ImportTmpPrefixes, maxAge, now) +
+			labzip.SweepStale(filepath.Join(cfg.VMsDir(), ".tmp"), labzip.ExportTmpPrefixes, maxAge, now)
+		if n > 0 {
+			log.Info("eski lab zip geçici girdileri silindi", "adet", n)
+		}
+	}
+	sweepLabzipTmp(time.Hour)
 	mgmtPool, err := cfg.VM.MgmtPrefix()
 	if err != nil {
 		fmt.Fprintln(stderr, "Hata:", err)
@@ -175,6 +187,7 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 		PasswordHash: cfg.PasswordHash, SessionSecret: []byte(secret), Credentials: creds.Get,
 		DefaultImages: docker.DefaultImages, Logger: log,
 		Images: lib, Templates: cat, MaxUploadBytes: lib.MaxUploadBytes, WebProxy: wp,
+		TempDir: filepath.Join(cfg.DataDir, "tmp"),
 	})
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
@@ -210,6 +223,8 @@ func cmdServe(args []string, stdout, stderr io.Writer) int {
 				return
 			case <-t.C:
 				lib.CleanupStale(7 * 24 * time.Hour)
+				// Çalışan uzun bir indirme/yükleme silinmesin diye periyodik eşik 24 saat.
+				sweepLabzipTmp(24 * time.Hour)
 			}
 		}
 	}()

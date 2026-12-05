@@ -44,6 +44,7 @@ func builtin() []Template {
 	return []Template{
 		{
 			ID: "vjunos-switch", Vendor: "Juniper", Model: "vJunos-switch", Label: "vJunos-switch",
+			Day0: "junos-usb", Day0Skeleton: skelJunos,
 			Icon: "juniper-switch", Accept: []string{"qcow2"}, Match: re(`vjunos-?switch|vjunos-ex|vjunosswitch`),
 			CPUs: 4, RAMMB: 5120, Machine: "pc", CPU: "host", DiskBus: "virtio", NICModel: "virtio-net-pci",
 			NICs: 10, MgmtNIC: true, IfNames: jn, IfLabels: jl, MgmtLabel: "fxp0",
@@ -55,6 +56,7 @@ func builtin() []Template {
 		},
 		{
 			ID: "vjunos-router", Vendor: "Juniper", Model: "vJunos-router", Label: "vJunos-router",
+			Day0: "junos-usb", Day0Skeleton: skelJunos,
 			Icon: "juniper-router", Accept: []string{"qcow2"}, Match: re(`vjunos-?router|vjunos-?mx`),
 			CPUs: 4, RAMMB: 5120, Machine: "pc", CPU: "host", DiskBus: "virtio", NICModel: "virtio-net-pci",
 			NICs: 10, MgmtNIC: true, IfNames: rn, IfLabels: rl, MgmtLabel: "fxp0",
@@ -66,6 +68,7 @@ func builtin() []Template {
 		},
 		{
 			ID: "vsrx", Vendor: "Juniper", Model: "vSRX", Label: "vSRX",
+			Day0: "configdrive", Day0Skeleton: skelJunos,
 			Icon: "juniper-firewall", Accept: []string{"qcow2"}, Match: re(`vsrx|junos-vsrx3`),
 			CPUs: 2, RAMMB: 4096, Machine: "pc", CPU: "host", DiskBus: "virtio", NICModel: "virtio-net-pci",
 			NICs: 8, MgmtNIC: true, IfNames: sn, IfLabels: sl, MgmtLabel: "fxp0",
@@ -98,6 +101,7 @@ func builtin() []Template {
 		},
 		{
 			ID: "cisco-iosv", Vendor: "Cisco", Model: "IOSv", Label: "Cisco IOSv",
+			Day0: "iosv-disk", Day0Skeleton: skelIOSv,
 			Icon: "cisco-router", Accept: []string{"qcow2"}, Match: re(`^vios-|^iosv-`),
 			CPUs: 1, RAMMB: 1024, Machine: "pc", DiskBus: "virtio", NICModel: "e1000",
 			NICs: 8, MgmtNIC: false, IfNames: vn, IfLabels: vl,
@@ -107,6 +111,7 @@ func builtin() []Template {
 		},
 		{
 			ID: "cisco-iosvl2", Vendor: "Cisco", Model: "IOSvL2", Label: "Cisco IOSvL2",
+			Day0: "iosv-disk", Day0Skeleton: skelIOSv,
 			Icon: "cisco-switch", Accept: []string{"qcow2"}, Match: re(`vios_?l2|iosvl2`),
 			CPUs: 1, RAMMB: 1024, Machine: "pc", DiskBus: "virtio", NICModel: "e1000",
 			NICs: 8, MgmtNIC: false, IfNames: l2n, IfLabels: l2l,
@@ -116,6 +121,7 @@ func builtin() []Template {
 		},
 		{
 			ID: "cisco-c8000v", Vendor: "Cisco", Model: "Catalyst 8000V", Label: "Cisco C8000V",
+			Day0: "iosxe-iso", Day0Skeleton: skelIOSXE,
 			Icon: "cisco-router", Accept: []string{"qcow2", "iso"}, Match: re(`c8000v`),
 			CPUs: 2, RAMMB: 4096, Machine: "pc", CPU: "host", DiskBus: "virtio", NICModel: "virtio-net-pci",
 			NICs: 8, MgmtNIC: false, IfNames: cn, IfLabels: cl,
@@ -125,6 +131,7 @@ func builtin() []Template {
 		},
 		{
 			ID: "cisco-asav", Vendor: "Cisco", Model: "ASAv", Label: "Cisco ASAv",
+			Day0: "asav-iso", Day0Skeleton: skelASAv,
 			Icon: "cisco-firewall", Accept: []string{"qcow2"}, Match: re(`^asav[-_]?\d`),
 			CPUs: 1, RAMMB: 2048, Machine: "pc", DiskBus: "virtio", NICModel: "e1000",
 			NICs: 8, MgmtNIC: true, IfNames: asn, IfLabels: asl, MgmtLabel: "Management0/0",
@@ -135,6 +142,7 @@ func builtin() []Template {
 		},
 		{
 			ID: "cisco-ftdv", Vendor: "Cisco", Model: "Secure Firewall Threat Defense Virtual (FTDv)", Label: "Cisco FTDv",
+			Day0: "asav-iso", Day0Skeleton: skelFTDv,
 			Icon: "cisco-firewall", Accept: []string{"qcow2", "vmdk"}, Match: re(`threat_defense_virtual|^ftdv`),
 			CPUs: 4, RAMMB: 8192, Machine: "pc", CPU: "host", DiskBus: "ide", NICModel: "e1000",
 			NICs: 9, MgmtNIC: true, IfNames: ftn, IfLabels: ftl, MgmtLabel: "Management0/0",
@@ -165,6 +173,7 @@ func builtin() []Template {
 		},
 		{
 			ID: "cisco-xrv9k", Vendor: "Cisco", Model: "IOS XRv 9000", Label: "Cisco XRv 9000",
+			Day0: "iosxr-iso", Day0Skeleton: skelIOSXR,
 			Icon: "cisco-router", Accept: []string{"qcow2", "iso"}, Match: re(`xrv9k|xrv-9k|iosxrv9000`),
 			CPUs: 4, RAMMB: 16384, Machine: "pc", CPU: "host", DiskBus: "ide", NICModel: "virtio-net-pci",
 			NICs: 8, MgmtNIC: true, ReservedNICs: 2, IfNames: xrn, IfLabels: xrl, MgmtLabel: "MgmtEthernet0/RP0/CPU0/0",
@@ -175,6 +184,7 @@ func builtin() []Template {
 		},
 		{
 			ID: "cisco-c9800cl", Vendor: "Cisco", Model: "Catalyst 9800-CL (WLC)", Label: "Cisco C9800-CL",
+			Day0: "iosxe-iso", Day0Skeleton: skelIOSXE,
 			Icon: "cisco-wlc", Accept: []string{"qcow2", "iso"}, Match: re(`c9800-?cl|C9800-CL`),
 			CPUs: 4, RAMMB: 8192, Machine: "pc", CPU: "host", DiskBus: "virtio", NICModel: "virtio-net-pci",
 			NICs: 3, MgmtNIC: false, IfNames: wcn, IfLabels: wcl,
@@ -184,6 +194,7 @@ func builtin() []Template {
 		},
 		{
 			ID: "paloalto-vm", Vendor: "Palo Alto", Model: "VM-Series", Label: "Palo Alto VM-Series",
+			Day0: "panos-iso", Day0Skeleton: skelPANOS,
 			Icon: "paloalto", Accept: []string{"qcow2"}, Match: re(`^pa-vm|pa_vm`),
 			CPUs: 2, RAMMB: 6656, Machine: "pc", CPU: "host", DiskBus: "virtio", NICModel: "virtio-net-pci",
 			NICs: 8, MgmtNIC: true, IfNames: pan, IfLabels: pal, MgmtLabel: "management",
@@ -262,6 +273,7 @@ func builtin() []Template {
 		},
 		{
 			ID: "fortigate", Vendor: "Fortinet", Model: "FortiGate-VM", Label: "FortiGate",
+			Day0: "configdrive", Day0Skeleton: skelFortiGate,
 			Icon: "fortinet", Accept: []string{"qcow2"}, Match: re(`fortios|fgt_vm|fortigate`),
 			CPUs: 1, RAMMB: 2048, Machine: "pc", CPU: "host", DiskBus: "virtio", NICModel: "virtio-net-pci",
 			NICs: 8, MgmtNIC: false, IfNames: fn, IfLabels: fl, MgmtLabel: "port1",
@@ -272,6 +284,7 @@ func builtin() []Template {
 		},
 		{
 			ID: "generic-linux", Vendor: "Genel", Model: "Linux / diğer", Label: "Linux VM",
+			Day0: "nocloud", Day0Skeleton: skelNoCloud,
 			Icon: "vm", Accept: []string{"qcow2", "iso", "img", "raw"},
 			Match: re(`(^|[^a-z])(alpine|ubuntu|debian|rocky|alma|cirros|fedora|centos)`),
 			CPUs:  1, RAMMB: 512, DiskGB: 8, Machine: "pc", CPU: "host", DiskBus: "virtio", NICModel: "virtio-net-pci",

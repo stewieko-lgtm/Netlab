@@ -98,6 +98,49 @@ Cihazın web servisi açılış sonrası bir süre daha gecikebilir. (3) Sunucud
 adres `https://` ise cihazın kendinden imzalı sertifikası normaldir. (5) Düğümün şablonunda web portu yoksa düğme
 görünmez (IOSv, genel Linux vb.).
 
+## Aşama 3 özellikleri
+
+### Link bozma (netem) çalışmıyor
+`sudo netlab doctor` "sch_netem yok" ya da "yüklü değil" uyarısı veriyorsa gecikme/kayıp ayarı uygulanamaz.
+Ubuntu'da: `sudo apt install linux-modules-extra-$(uname -r)` (bulut çekirdeklerinde modül bu pakettedir), sonra
+`sudo modprobe sch_netem`. Kalıcı yapmak için: `echo sch_netem | sudo tee /etc/modules-load.d/netlab.conf`.
+Modülü yükledikten sonra bozmayı yeniden **Uygula**'yın.
+
+### Day-0 medya araçları eksik
+VM day-0 için ISO/FAT medya üretilir; `genisoimage`, `dosfstools`, `mtools` gerekir:
+`sudo apt install genisoimage dosfstools mtools`. Eksikken deploy bozulmaz; lab uyarılarında "day0 medyası
+üretilemedi" yazar ve VM day-0'sız açılır. Kalıcı diskli VM'in day-0'ı çoğunlukla yalnızca ilk açılışta uygulanır
+(**Diski sıfırla** ile yeniden uygulatılır).
+
+### "disk farklı bir imajdan oluşturulmuş"
+Düğümün kalıcı diski başka bir imaja bağlıdır (şablona atanan imajı değiştirdiniz ya da imaj yeniden yüklendi).
+Düğüme sağ tıklayıp **Diski sıfırla** (ya da üst çubukta **Diskler → Hepsini sıfırla**) deyin; disk ve snapshot'lar
+silinir, VM yeni imajdan açılır. Lab çalışıyorsa önce durdurun (çalışırken sıfırlama 409 verir).
+
+### UEFI VM'de snapshot hatası
+"bu VM'de canlı snapshot desteklenmiyor (UEFI VARS/ham sürücü)": UEFI'li VM çalışırken snapshot alınamaz. VM'i
+durdurup (sağ tık → **Durdur**) disk snapshot'ı alın. Benzer şekilde "disk-only bir snapshot; VM'i durdurup geri
+dönün": yalnız disk snapshot'ına dönmek için VM durmuş olmalı. Aynı ad ikinci kez kullanılamaz. Bu kurallar 409 döner.
+
+### Paket yakalama 409 / 507
+- **409 "Lab çalışmıyor"**: yakalama için lab çalışıyor olmalı.
+- **409 "Eşzamanlı yakalama sınırı (8)"**: bir yakalamayı durdurun ya da silin.
+- **507 "disk kotası (2 GiB)"**: eski yakalamaları **Sil** ile temizleyin. Oturum başına sınırlar 1 GiB ve 1 saattir;
+  sınıra gelen oturum kendiliğinden durur (nedeni listede görünür).
+
+### Lab içe aktarma: 413 ve eksik imaj
+- **413 "Dosya çok büyük"**: zip, sunucunun yükleme sınırını aşıyor. `/etc/netlab/config.json` içinde
+  `vm.maxUploadGB` (varsayılan 64) değerini artırıp `sudo systemctl restart netlab` yapın.
+- **507**: `/var/lib/netlab` diskinde yer yok (`df -h /var/lib/netlab`).
+- **"Eksik imajlar" tablosu**: arşiv imaj taşımaz; lab içe aktarılır ama listedeki şablonların imajları bu sunucuda
+  yoktur. **İmajlar** sayfasından yükleyip şablona atayın; o zamana dek o düğümler başlamaz.
+- **409** (disksiz içe aktarmada çakışma ya da disklerle dışa aktarmada çalışan VM'ler): çalışan lab'ı durdurun.
+
+### Durdurulan düğümün linkleri
+Lab çalışırken tek bir düğümü durdurunca ona bağlı kablolar kurulu kalmaz; karşı uçtaki cihaz arayüzü "bağlantı yok"
+görür. Düğümü **Başlat**ınca kablolar otomatik yeniden kurulur. İki uç da durmuşsa ikisi birden başlayınca kurulur.
+Yakalama ve link bozma durmuş düğümün kablosunda çalışmaz.
+
 ## Lab başlamıyor
 
 - "imajı bulunamadı": `sudo ./images/build.sh`.

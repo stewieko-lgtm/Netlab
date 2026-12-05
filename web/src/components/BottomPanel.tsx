@@ -2,6 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useRef, type KeyboardEvent, typ
 import { useEditor } from '../store/editor'
 import { BOTTOM_MIN, isNarrow, useUi, type ConsoleTab } from '../store/ui'
 import { TracePanel } from './TracePanel'
+import { LiveCapture } from './capture/LiveCapture'
+import { useLiveCapture } from './capture/liveStore'
 
 const TAB_BAR = 44
 const VncConsole = lazy(() => import('./VncConsole').then((m) => ({ default: m.VncConsole })))
@@ -24,6 +26,8 @@ export function BottomPanel({ labId }: { labId: string }) {
   const consoles = useUi((s) => s.consoles)
   const closeConsole = useUi((s) => s.closeConsole)
   const status = useEditor((s) => s.runtime.status)
+  const live = useLiveCapture((s) => s.live)
+  const closeLive = useLiveCapture((s) => s.close)
   const drag = useRef<{ y: number; h: number } | null>(null)
 
   // Lab ilk kez çalışır duruma geçince iz paneli kendiliğinden açılır.
@@ -87,6 +91,16 @@ export function BottomPanel({ labId }: { labId: string }) {
         <button type="button" role="tab" aria-selected={tab === 'trace'} className="bottom-tab" onClick={() => select('trace')}>
           Paket İzi
         </button>
+        {live && (
+          <span className="bottom-tab-wrap" data-active={tab === 'capture'}>
+            <button type="button" role="tab" aria-selected={tab === 'capture'} className="bottom-tab" onClick={() => select('capture')}>
+              Yakalama: {live.linkId}
+            </button>
+            <button type="button" className="bottom-tab-close" aria-label="Canlı yakalamayı kapat" onClick={closeLive}>
+              ×
+            </button>
+          </span>
+        )}
         {consoles.map((c) => (
           <span key={c.key} className="bottom-tab-wrap" data-active={tab === c.key}>
             <button type="button" role="tab" aria-selected={tab === c.key} className="bottom-tab" onClick={() => select(c.key)}>
@@ -111,6 +125,11 @@ export function BottomPanel({ labId }: { labId: string }) {
           <div className="bottom-pane" hidden={tab !== 'trace'}>
             <TracePanel />
           </div>
+          {live && (
+            <div className="bottom-pane" hidden={tab !== 'capture'}>
+              <LiveCapture key={live.capId} labId={live.labId} capId={live.capId} linkId={live.linkId} onClose={closeLive} />
+            </div>
+          )}
           {consoles.map((c) => (
             <div key={c.key} className="bottom-pane bottom-pane-console" hidden={tab !== c.key}>
               <Suspense fallback={<p className="muted tempty">Konsol yükleniyor…</p>}>

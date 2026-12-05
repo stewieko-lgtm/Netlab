@@ -30,6 +30,10 @@ func TestDay0Skeleton(t *testing.T) {
 	}
 	get("/api/day0/skeleton?kind=vm&template=yok-api-test", 404)
 	get("/api/day0/skeleton?kind=switch", 404)
+	if v := get("/api/day0/skeleton?kind=vm&template=cisco-asav", 200); v["method"] != "asav-iso" || !strings.Contains(v["text"], "{{.Hostname}}") {
+		t.Errorf("asav iskeleti: %v", v)
+	}
+	get("/api/day0/skeleton?kind=vm&template=cisco-n9kv", 404)
 	day0.RegisterSkeleton("api-test-tpl", "cli", "conf t")
 	if v := get("/api/day0/skeleton?kind=vm&template=api-test-tpl", 200); v["method"] != "cli" || v["text"] != "conf t" {
 		t.Errorf("kayıtlı iskelet: %v", v)

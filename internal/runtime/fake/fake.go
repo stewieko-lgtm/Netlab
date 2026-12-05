@@ -28,8 +28,9 @@ const (
 type Call struct {
 	Method string
 	Handle rt.Handle
-	Spec   rt.NodeSpec // yalnızca Create
-	Cmd    []string    // Exec/AttachPTY
+	Spec   rt.NodeSpec     // yalnızca Create
+	Cmd    []string        // Exec/AttachPTY
+	Media  *rt.ConfigMedia // yalnızca SetConfigMedia
 }
 
 // ExecFunc Exec yanıtını üretir; nil ise stdout/stderr boş, exit 0 döner.
@@ -143,6 +144,29 @@ func (r *Runtime) Create(ctx context.Context, spec rt.NodeSpec) (rt.Handle, erro
 	}
 	r.nodes[h.ID] = &node{h: h, spec: spec, state: Created}
 	return h, nil
+}
+
+// SetConfigMedia day-0 medyasını doğrular ve çağrıyı kaydeder (rt.ConfigMediaSetter).
+func (r *Runtime) SetConfigMedia(ctx context.Context, h rt.Handle, m *rt.ConfigMedia) error {
+	var cp *rt.ConfigMedia
+	if m != nil {
+		c := *m
+		cp = &c
+	}
+	err := r.begin(Call{Method: "SetConfigMedia", Handle: h, Media: cp})
+	defer r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if cp != nil {
+		if err := rt.ValidateConfigMedia(cp); err != nil {
+			return err
+		}
+	}
+	if _, ok := r.nodes[h.ID]; !ok {
+		return rt.ErrNotFound
+	}
+	return nil
 }
 
 func (r *Runtime) setState(method string, h rt.Handle, st State) error {

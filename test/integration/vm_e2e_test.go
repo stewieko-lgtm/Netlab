@@ -309,6 +309,10 @@ func TestVME2E(t *testing.T) {
 	if err := m.Cleanup(context.Background()); err != nil {
 		t.Errorf("Cleanup: %v", err)
 	}
+	// Destroy kalıcı diskleri bilerek korur; lab silinmiş gibi onları da temizle.
+	if err := m.PurgeLab(context.Background(), topo.ID); err != nil {
+		t.Errorf("PurgeLab: %v", err)
+	}
 	time.Sleep(time.Second)
 	assertNoResidue(t, r, topo.ID, "")
 	if q := qemuProcs(vmsDir); len(q) != 0 {

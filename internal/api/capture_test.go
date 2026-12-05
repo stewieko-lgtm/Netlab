@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/stewieko-lgtm/netlab/internal/lab"
 	"github.com/stewieko-lgtm/netlab/internal/trace"
 )
@@ -269,5 +271,98 @@ func TestDeleteLabDeletesCaptures(t *testing.T) {
 	e.expect("DELETE", "/api/labs/"+id, nil, 200)
 	if len(fc.deleted) != 1 || fc.deleted[0] != id {
 		t.Errorf("Captures.DeleteLab çağrıları = %v, beklenen [%s]", fc.deleted, id)
+	}
+}
+
+// teeConn istemci tarafında okunan tüm baytları kaydeder.
+type teeConn struct {
+	net.Conn
+	mu  *sync.Mutex
+	buf *bytes.Buffer
+}
+
+func (c teeConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.mu.Lock()
+	c.buf.Write(p[:n])
+	c.mu.Unlock()
+	return n, err
+}
+
+// countServerCloseFrames ham akıştan (HTTP 101 yanıtından sonra) sunucunun
+// gönderdiği kapanış (opcode 8) çerçevelerini sayar.
+func countServerCloseFrames(raw []byte) int {
+	i := bytes.Index(raw, []byte("\r\n\r\n"))
+	if i < 0 {
+		return -1
+	}
+	b, n := raw[i+4:], 0
+	for len(b) >= 2 {
+		op, l, off := b[0]&0x0f, int(b[1]&0x7f), 2
+		if l == 126 && len(b) >= 4 {
+			l, off = int(binary.BigEndian.Uint16(b[2:4])), 4
+		} else if l >= 126 {
+			return -1
+		}
+		if op == 8 {
+			n++
+		}
+		if len(b) < off+l {
+			break
+		}
+		b = b[off+l:]
+	}
+	return n
+}
+
+// Sunucu başlatan kapanışta (yakalama bitti) tek kapanış çerçevesi gönderilir:
+// önce {"event":"end"} metni, ardından istemcinin kapanışına tek yanıt.
+func TestCaptureWSServerCloseSingleCloseFrame(t *testing.T) {
+	old := wsEndWait
+	wsEndWait = 3 * time.Second
+	defer func() { wsEndWait = old }()
+	e := newCapEnv(t, 0)
+	var c trace.Capture
+	json.Unmarshal(e.expect("POST", "/api/labs/lab1/links/l1/captures", map[string]any{"end": "b", "maxSeconds": 60}, 201), &c)
+
+	var mu sync.Mutex
+	var raw bytes.Buffer
+	cl := &http.Client{Jar: e.cl.Jar, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, nw, addr string) (net.Conn, error) {
+			cn, err := (&net.Dialer{}).DialContext(ctx, nw, addr)
+			return teeConn{cn, &mu, &raw}, err
+		}}}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(e.ts.URL, "http")+"/ws/capture/lab1/"+c.ID,
+		&websocket.DialOptions{HTTPClient: cl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	time.Sleep(50 * time.Millisecond)
+	e.last().in <- icmpFrame()
+	e.expect("POST", "/api/labs/lab1/captures/"+c.ID+"/stop", nil, 200)
+
+	sawEnd := false
+	for !sawEnd {
+		_, data, err := ws.Read(ctx)
+		if err != nil {
+			t.Fatalf("end mesajı gelmeden kapandı: %v", err)
+		}
+		var m struct{ Event, Reason string }
+		if json.Unmarshal(data, &m) == nil && m.Event == "end" {
+			sawEnd = true
+		}
+	}
+	if err := ws.Close(websocket.StatusNormalClosure, ""); err != nil {
+		t.Fatalf("istemci kapanışı: %v", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	mu.Lock()
+	n := countServerCloseFrames(raw.Bytes())
+	mu.Unlock()
+	if n != 1 {
+		t.Errorf("sunucu %d kapanış çerçevesi gönderdi, 1 olmalı", n)
 	}
 }

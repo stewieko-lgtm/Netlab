@@ -156,3 +156,47 @@ func TestCheckDiskValidation(t *testing.T) {
 		t.Error("geçersiz kimlik reddedilmeliydi")
 	}
 }
+
+func TestSetConfigMediaPersistsToSpecJSON(t *testing.T) {
+	r, spec, vms := fakeEnv(t)
+	ctx := context.Background()
+	h, err := r.Create(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Remove(ctx, h) })
+	if spec.VM.ConfigMedia != nil {
+		t.Fatal("çağıranın spec'i değişmemeli")
+	}
+	dir := filepath.Join(vms, spec.LabID, spec.NodeID)
+	good := &rt.ConfigMedia{Path: filepath.Join(dir, "day0", "d.iso"), Format: "iso", Iface: "cdrom"}
+	for _, bad := range []*rt.ConfigMedia{
+		{Path: "/etc/passwd", Format: "iso", Iface: "cdrom"},                 // düğüm dizini dışında
+		{Path: filepath.Join(dir, "a,b.iso"), Format: "iso", Iface: "cdrom"}, // virgül
+		{Path: "d.iso", Format: "iso", Iface: "cdrom"},                       // göreli
+		{Path: filepath.Join(dir, "d.iso"), Format: "iso", Iface: "floppy"},
+	} {
+		if err := r.SetConfigMedia(ctx, h, bad); err == nil {
+			t.Errorf("reddedilmeliydi: %+v", bad)
+		}
+	}
+	if err := r.SetConfigMedia(ctx, h, good); err != nil {
+		t.Fatal(err)
+	}
+	// Yeni Runtime örneği (süreç yeniden başlamış gibi) medyayı spec.json'dan okur.
+	r2 := New(r.opt)
+	v, err := r2.get(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cm := v.spec.VM.ConfigMedia; cm == nil || *cm != *good {
+		t.Fatalf("spec.json'dan okunan medya: %+v", cm)
+	}
+	if err := r.SetConfigMedia(ctx, h, nil); err != nil {
+		t.Fatal(err)
+	}
+	r3 := New(r.opt)
+	if v, err := r3.get(h); err != nil || v.spec.VM.ConfigMedia != nil {
+		t.Fatalf("medya kaldırılmadı: %v %+v", err, v)
+	}
+}
