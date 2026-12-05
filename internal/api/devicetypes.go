@@ -50,6 +50,7 @@ type vmDeviceType struct {
 	DownloadNote     string            `json:"downloadNote"`
 	RequiresKVM      bool              `json:"requiresKvm"`
 	InstallFromISO   bool              `json:"installFromIso"`
+	Day0Method       string            `json:"day0Method,omitempty"` // boşsa day-0 desteklenmez
 	Images           []vmImageInfo     `json:"images"`
 }
 
@@ -106,7 +107,8 @@ func (s *Server) handleDeviceTypes(w http.ResponseWriter, r *http.Request) {
 				WebPort:   t.WebPort,
 				LoginNote: t.LoginNote, BootNote: t.BootNote, DownloadNote: t.DownloadNote,
 				RequiresKVM: t.RequiresKVM, InstallFromISO: t.InstallFromISO,
-				Images: imgs,
+				Day0Method: t.Day0,
+				Images:     imgs,
 			})
 		}
 	}

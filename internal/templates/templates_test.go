@@ -3,7 +3,10 @@ package templates
 import (
 	"reflect"
 	"regexp"
+	"strings"
 	"testing"
+
+	"github.com/stewieko-lgtm/netlab/internal/day0"
 )
 
 func TestCatalogInvariants(t *testing.T) {
@@ -139,6 +142,46 @@ func TestSuggest(t *testing.T) {
 		}
 		if c.want == "cisco-iosvl2" && !reflect.DeepEqual(got, []string{"cisco-iosvl2"}) {
 			t.Errorf("%s: iosv'ye eşleşmemeli: %v", c.file, got)
+		}
+	}
+}
+
+func TestDay0Templates(t *testing.T) {
+	valid := map[string]bool{}
+	for _, m := range day0.MediaMethods() {
+		valid[string(m)] = true
+	}
+	n := 0
+	for _, tp := range Catalog().All() {
+		if tp.Day0 == "" {
+			if tp.Day0Skeleton != "" {
+				t.Errorf("%s: Day0 boşken iskelet var", tp.ID)
+			}
+			continue
+		}
+		n++
+		if !valid[tp.Day0] {
+			t.Errorf("%s: geçersiz Day0 yöntemi %q", tp.ID, tp.Day0)
+		}
+		if tp.Day0Skeleton == "" {
+			t.Errorf("%s: iskelet boş", tp.ID)
+		}
+		out, err := day0.Render(tp.Day0Skeleton, day0.RenderData{Hostname: "r1", NodeID: "n1", LabID: "l1", MgmtIP: "10.0.0.2",
+			Interfaces: []day0.RenderIface{{Name: "eth0", IPv4: "10.0.0.1/24"}}})
+		if err != nil || !strings.Contains(out, "r1") {
+			t.Errorf("%s: iskelet işlenemedi: %v", tp.ID, err)
+		}
+		m, text, ok := day0.Skeleton("vm", tp.ID)
+		if !ok || m != tp.Day0 || text != tp.Day0Skeleton {
+			t.Errorf("%s: iskelet kaydı: %q %v", tp.ID, m, ok)
+		}
+	}
+	if n == 0 {
+		t.Error("day0 destekleyen şablon yok")
+	}
+	for _, id := range []string{"cisco-n9kv", "arista-veos", "mikrotik-chr", "windows"} {
+		if tp, _ := Catalog().Get(id); tp.Day0 != "" {
+			t.Errorf("%s day0 desteklememeli", id)
 		}
 	}
 }

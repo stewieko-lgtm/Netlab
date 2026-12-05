@@ -90,7 +90,8 @@ interface EditorState {
   /** Notu seçer (null = seçimi kaldırır); not seçilince cihaz/kablo seçimi temizlenir. */
   selectAnnotation: (id: string | null) => void
   setNodeDay0: (id: string, day0: string) => void
-  setLinkImpair: (id: string, impair: Impairment | undefined) => void
+  /** fromServer: sunucu zaten kaydetti (PUT .../impair); dirty işaretlenmez. */
+  setLinkImpair: (id: string, impair: Impairment | undefined, opts?: { fromServer?: boolean }) => void
   /** Sunucu yeni sürüm döndürünce (ör. impair PUT) yerel sürümü eşitler; dirty'ye dokunmaz. */
   bumpVersion: (version: number) => void
 
@@ -320,7 +321,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   },
 
   // Bağlantı kayıpları çalışırken de uygulanabilir (PUT .../impair), bu yüzden kilit yok.
-  setLinkImpair: (id, impair) =>
+  setLinkImpair: (id, impair, opts) =>
     set((s) => ({
       edges: s.edges.map((e) => {
         if (e.id !== id || !e.data) return e
@@ -328,7 +329,7 @@ export const useEditor = create<EditorState>((set, get) => ({
         void _old
         return { ...e, data: impair ? { ...rest, impair } : rest }
       }),
-      dirty: true,
+      dirty: opts?.fromServer ? s.dirty : true,
     })),
 
   bumpVersion: (version) =>

@@ -1,5 +1,7 @@
 # Aşama 3 — uygulama planı (geliştirici referansı)
 
+> Bu belge uygulama sırasında kullanılan geliştirici planıdır; güncel kullanıcı belgeleri için [kullanim.md](kullanim.md).
+
 Kararlar: kalıcılık her zaman açık; imaj (backing) değişince VM diski için hata + "Diski sıfırla";
 docker konteynerinde spec özeti değişince yeniden oluştur + uyarı; netnsrt kalıcı değil; day-0
 yöntemlerinin hepsi; notlar lab çalışırken de düzenlenebilir; impair simetrik (her iki uç egress'i);
@@ -89,3 +91,14 @@ düşer; Usage/Snapshot/Disk → ErrUnsupported; ResetNode/PurgeLab → no-op; P
 - Dalga 2: S8 snapshot (qemurt/snapshot.go, hmp.go); S9 zip (internal/labzip, api/labzip.go); F4a-d UI.
 - Dalga 3: S11 VM day0 entegrasyonu (templates Day0/Day0Skeleton, VMSpec.ConfigMedia, args, vmresolve, devicetypes day0Method,
   lab/vm.go, install.sh/doctor genisoimage dosfstools mtools).
+
+## Uygulamada değişenler
+Plandan sapmalar (kod gerçeği bu listedir):
+- `day0.done` işareti kaldırıldı; day-0 her başlatmada uygulanır (kalıcı diskli VM'de konuk ilk açılışta okur).
+- `SetLinkImpairLive` ve store güncellemesi (kaydedilen `impair`) lab katmanında değil API işleyicisinde (`api/impair.go`) yapılır.
+- Docker konteyner uyarıları (spec değişti, yeniden oluşturuldu) lab uyarılarına (`m.warn`) taşındı.
+- `iosxr-iso` day-0 yöntemi eklendi (Cisco XRv 9000, `iosxr_config.txt`).
+- Snapshot hata kodları: kural ihlalleri (UEFI canlı snapshot, disk-only snapshot'a çalışırken dönüş, aynı ad, VM olmayan düğüm,
+  meşgul disk) 409; bulunamayan disk/snapshot 404; geçersiz ad 400; diğerleri 500.
+- Yakalama: lab çalışmıyor ve eşzamanlı sınır 409, disk kotası 507, kapanış 503; içe aktarmada boyut aşımı 413, boş alan 507.
+- Disk sıfırlama çalışan lab'da 409; `POST /api/labs/{id}/nodes/actions` çalışmayan lab'da 409.

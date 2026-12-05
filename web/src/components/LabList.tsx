@@ -4,6 +4,8 @@ import type { LabSummary } from '../api/types'
 import { useUi } from '../store/ui'
 import { Logo } from './Login'
 import { Modal } from './Modal'
+import { ExportDialog } from './labzip/ExportDialog'
+import { ImportDialog } from './labzip/ImportDialog'
 import { StatusPill, ThemeButton } from './TopBar'
 
 const fmt = new Intl.DateTimeFormat('tr-TR', { dateStyle: 'medium', timeStyle: 'short' })
@@ -17,6 +19,10 @@ export function LabList({ onOpen, onLogout }: { onOpen: (id: string) => void; on
   const [labs, setLabs] = useState<LabSummary[] | null>(null)
   const [error, setError] = useState('')
   const [toDelete, setToDelete] = useState<LabSummary | null>(null)
+  const [toExport, setToExport] = useState<LabSummary | null>(null)
+  const [importing, setImporting] = useState(false)
+  const [dropFile, setDropFile] = useState<File | null>(null)
+  const [dragging, setDragging] = useState(false)
   const showToast = useUi((s) => s.showToast)
 
   const refresh = useCallback(() => {
@@ -53,7 +59,27 @@ export function LabList({ onOpen, onLogout }: { onOpen: (id: string) => void; on
   }
 
   return (
-    <div className="home">
+    <div
+      className={`home${dragging ? ' is-dragging' : ''}`}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault()
+          setDragging(true)
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragging(false)
+      }}
+      onDrop={(e) => {
+        setDragging(false)
+        const f = e.dataTransfer.files[0]
+        if (f && !importing) {
+          e.preventDefault()
+          setDropFile(f)
+          setImporting(true)
+        }
+      }}
+    >
       <header className="topbar">
         <div className="brand">
           <Logo />
@@ -71,9 +97,14 @@ export function LabList({ onOpen, onLogout }: { onOpen: (id: string) => void; on
       <main className="home-main">
         <div className="home-head">
           <h1>Laboratuvarlar</h1>
-          <button type="button" className="btn btn-primary" onClick={() => void create()} aria-label="Yeni lab">
-            + Yeni lab
-          </button>
+          <div className="home-head-actions">
+            <button type="button" className="btn" onClick={() => { setDropFile(null); setImporting(true) }} aria-label="Lab içe aktar">
+              İçe aktar
+            </button>
+            <button type="button" className="btn btn-primary" onClick={() => void create()} aria-label="Yeni lab">
+              + Yeni lab
+            </button>
+          </div>
         </div>
         {error && (
           <p className="field-error" role="alert">
@@ -101,6 +132,9 @@ export function LabList({ onOpen, onLogout }: { onOpen: (id: string) => void; on
                   <button type="button" className="btn btn-primary" onClick={() => onOpen(l.id)} aria-label={`${l.name || l.id} labını aç`}>
                     Aç
                   </button>
+                  <button type="button" className="btn" onClick={() => setToExport(l)} aria-label={`${l.name || l.id} labını dışa aktar`}>
+                    Dışa aktar
+                  </button>
                   <button
                     type="button"
                     className="btn btn-danger"
@@ -118,6 +152,17 @@ export function LabList({ onOpen, onLogout }: { onOpen: (id: string) => void; on
           })}
         </div>
       </main>
+      {toExport && (
+        <ExportDialog
+          labId={toExport.id}
+          labName={toExport.name}
+          running={toExport.status !== 'stopped' && toExport.status !== 'pending'}
+          onClose={() => setToExport(null)}
+        />
+      )}
+      {importing && (
+        <ImportDialog initialFile={dropFile} onClose={() => setImporting(false)} onOpenLab={onOpen} onImported={refresh} />
+      )}
       {toDelete && (
         <Modal title="Lab silinsin mi?" onClose={() => setToDelete(null)}>
           <p>

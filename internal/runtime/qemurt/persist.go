@@ -120,6 +120,7 @@ func (r *Runtime) Release(ctx context.Context, h rt.Handle) error {
 				rerr = errors.Join(rerr, err)
 			}
 		}
+		removeSockDir(p.Dir)
 		r.mu.Lock()
 		delete(r.vms, h.ID)
 		r.mu.Unlock()
@@ -146,6 +147,7 @@ func (r *Runtime) ResetNode(ctx context.Context, labID, nodeID string) error {
 	if err := os.RemoveAll(r.dirFor(labID, nodeID)); err != nil {
 		return err
 	}
+	removeSockDir(r.dirFor(labID, nodeID))
 	_ = os.Remove(filepath.Join(r.opt.VMsDir, labID)) // boşsa
 	return nil
 }
@@ -169,6 +171,9 @@ func (r *Runtime) PurgeLab(ctx context.Context, labID string) error {
 		if r.nodeDeployed(labID, e.Name()) {
 			return rt.ErrBusy
 		}
+	}
+	for _, e := range ents {
+		removeSockDir(filepath.Join(ldir, e.Name()))
 	}
 	return os.RemoveAll(ldir)
 }

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useEditor, isLocked } from '../store/editor'
 import { useUi } from '../store/ui'
 import type { Status } from '../api/types'
@@ -5,6 +6,8 @@ import { saveLab, startLab, stopLab } from '../actions'
 import { Logo } from './Login'
 import { ExportImageButton } from './topbar/ExportImageButton'
 import { ResourceIndicator } from './topbar/ResourceIndicator'
+import { ResetDisksButton } from './topbar/ResetDisksButton'
+import { ExportDialog } from './labzip/ExportDialog'
 
 const STATUS_LABEL: Record<Status, string> = {
   pending: 'Bekliyor',
@@ -47,6 +50,7 @@ export function TopBar({ onBack, onLogout }: { onBack: () => void; onLogout: () 
   const status = useEditor((s) => s.runtime.status)
   const setLabName = useEditor((s) => s.setLabName)
   const locked = isLocked(status)
+  const [zipOpen, setZipOpen] = useState(false)
 
   return (
     <header className="topbar">
@@ -69,7 +73,11 @@ export function TopBar({ onBack, onLogout }: { onBack: () => void; onLogout: () 
       <div className="spacer" />
       <ResourceIndicator labId={meta?.id} />
       <StatusPill status={status} />
+      <ResetDisksButton disabled={!meta || status !== 'stopped' && status !== 'pending' && status !== 'error'} />
       <ExportImageButton labName={meta?.name} />
+      <button type="button" className="btn tb-zip" onClick={() => setZipOpen(true)} disabled={!meta} aria-label="Labı zip olarak dışa aktar" title="Labı zip olarak dışa aktar">
+        Zip
+      </button>
       <button type="button" className="btn" onClick={() => void saveLab()} disabled={saving || !dirty} aria-label="Kaydet" title="Kaydet (Ctrl+S)">
         {saving ? 'Kaydediliyor…' : 'Kaydet'}
       </button>
@@ -86,6 +94,16 @@ export function TopBar({ onBack, onLogout }: { onBack: () => void; onLogout: () 
       <button type="button" className="btn" onClick={onLogout} aria-label="Çıkış yap">
         Çıkış
       </button>
+      {zipOpen && meta && (
+        <ExportDialog
+          labId={meta.id}
+          labName={meta.name}
+          running={status !== 'stopped' && status !== 'pending'}
+          dirty={dirty}
+          onSave={saveLab}
+          onClose={() => setZipOpen(false)}
+        />
+      )}
     </header>
   )
 }

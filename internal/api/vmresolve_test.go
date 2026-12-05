@@ -50,6 +50,9 @@ func TestDeviceTypesVM(t *testing.T) {
 	if labels["mgmt0"] != "fxp0" || labels["ge-0-0-0"] != "ge-0/0/0" || vm["kind"] != "vm" || vm["mgmt"] != true {
 		t.Fatalf("etiketler: %v", labels)
 	}
+	if vm["day0Method"] != "junos-usb" {
+		t.Fatalf("day0Method: %v", vm["day0Method"])
+	}
 	for _, x := range vm["defaultInterfaces"].([]any) {
 		if x == "mgmt0" {
 			t.Fatal("defaultInterfaces mgmt0 içermemeli")

@@ -302,6 +302,28 @@ func doctorChecks(e env, path string) []check {
 			add(levelWarn, bin+" bulunamadı: VM cihazları çalışmaz", "`sudo apt install qemu-system-x86 qemu-utils`")
 		}
 	}
+	// VM day-0 medya araçları (uyarı: yalnızca VM day-0 yapılandırmasını etkiler)
+	isoFound := ""
+	for _, bin := range []string{"genisoimage", "mkisofs", "xorriso"} {
+		if p, ok := have(bin); ok && isoFound == "" {
+			isoFound = p
+		}
+	}
+	if isoFound != "" {
+		add(levelOK, "ISO aracı var ("+isoFound+")", "")
+	} else {
+		add(levelWarn, "genisoimage (mkisofs/xorriso) bulunamadı: ISO tabanlı VM day-0 çalışmaz", "`sudo apt install genisoimage`")
+	}
+	_, vfat := have("mkfs.vfat")
+	if !vfat {
+		_, vfat = have("/usr/sbin/mkfs.vfat")
+	}
+	_, mcopy := have("mcopy")
+	if vfat && mcopy {
+		add(levelOK, "FAT araçları var (mkfs.vfat, mcopy)", "")
+	} else {
+		add(levelWarn, "mkfs.vfat/mcopy bulunamadı: FAT tabanlı VM day-0 (junos-usb, iosv-disk) çalışmaz", "`sudo apt install dosfstools mtools`")
+	}
 	// UEFI firmware (OVMF): yalnızca UEFI isteyen cihazları etkiler
 	ovmfFound := ""
 	for _, d := range []string{"/usr/share/OVMF", "/usr/share/ovmf", "/usr/share/edk2/ovmf"} {

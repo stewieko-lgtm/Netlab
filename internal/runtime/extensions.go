@@ -64,6 +64,37 @@ type DiskPorter interface {
 	ImportDisk(ctx context.Context, lab, node, src, backingPath string) error
 }
 
+// ErrPlanUnsupported runtime DiskExportPlanner'ı desteklemediğinde döner;
+// çağıran ExportDisk ile doğrudan dışa aktarmaya geri düşer.
+var ErrPlanUnsupported = errors.New("runtime: dışa aktarma planı desteklenmiyor")
+
+// DiskExportPlan bir düğüm diskinin dışa aktarılmadan önce çıkarılan özetidir.
+type DiskExportPlan struct {
+	// Backing overlay'in backing imajının yoludur; ISO kurulumunda boştur.
+	Backing string
+	// Source diskin oluşturulduğu imaj/ISO yoludur (bilinmiyorsa boş).
+	Source string
+	// MaxBytes bu düğümün dışa aktarımının geçici alanda tutacağı bayt üst sınırıdır.
+	MaxBytes int64
+	// HasVars UEFI VARS dosyasının da dışa aktarılacağını söyler.
+	HasVars bool
+}
+
+// DiskExportPlanner isteğe bağlıdır: DiskPorter'ın dosya üretmeden dışa aktarma
+// planını verir. Böylece diskler zip yazılırken tek tek dışa aktarılabilir.
+type DiskExportPlanner interface {
+	// PlanExport disk yoksa ErrNotFound, düğüm çalışabilirse ErrBusy döner.
+	PlanExport(ctx context.Context, lab, node string) (DiskExportPlan, error)
+	// ExportFreeBytes dışa aktarma geçici kökündeki boş bayttır (bilinmiyorsa -1).
+	ExportFreeBytes() int64
+}
+
+// ConfigMediaSetter isteğe bağlıdır: oluşturulmuş (Create) bir VM düğümüne
+// day-0 medyasını sonradan bağlar; medya doğrulanır ve kalıcı spec'e yazılır.
+type ConfigMediaSetter interface {
+	SetConfigMedia(ctx context.Context, h Handle, m *ConfigMedia) error
+}
+
 // WarningSource düğüm oluşturma/başlatma sırasında biriken uyarıları (ör. kalıcı
 // konteyner spec değişikliği nedeniyle yeniden oluşturuldu) sunan runtime'dır.
 type WarningSource interface {

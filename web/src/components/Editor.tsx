@@ -35,6 +35,7 @@ import { ConnectDialog } from './ConnectDialog'
 import type { DeviceNode } from '../model/flow'
 import { DeviceNodeComponent, NODE_CENTER } from './DeviceNode'
 import { Inspector } from './Inspector'
+import { useLiveCapture } from './capture/liveStore'
 import { EdgeMenu } from './menus/EdgeMenu'
 import { NodeMenu } from './menus/NodeMenu'
 import { PacketLayer } from './PacketLayer'
@@ -145,6 +146,7 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
       ws.close()
       useEditor.getState().reset()
       useUi.getState().clearConsoles()
+      useLiveCapture.getState().close()
       clearTrace()
     }
   }, [labId, load])
@@ -312,8 +314,10 @@ function EditorInner({ labId, onBack, onLogout }: { labId: string; onBack: () =>
             connectionRadius={30}
             // event yalnızca kullanıcı etkileşiminde doludur (fitView/zoom düğmeleri null verir).
             onMoveStart={(e) => {
-              if (e) autoFit.current = false
-              closeMenu()
+              if (e) {
+                autoFit.current = false
+                closeMenu()
+              }
             }}
             aria-label="Topoloji tuvali"
           >

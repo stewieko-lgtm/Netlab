@@ -10,6 +10,11 @@ import { useState } from 'react'
 import { useUi } from '../store/ui'
 import { DeviceIcon } from './DeviceIcons'
 import { AnnotationInspector } from './annotations/AnnotationInspector'
+import { NodeRuntimeSection } from './inspector/NodeRuntimeSection'
+import { Day0Section } from './inspector/Day0Section'
+import { LinkImpairSection } from './inspector/LinkImpairSection'
+import { ResetDisksButton } from './topbar/ResetDisksButton'
+import { CaptureSection } from './inspector/CaptureSection'
 
 const KIND_LABEL = { pc: 'Bilgisayar', router: 'Yönlendirici', switch: 'Anahtar', internet: 'İnternet', vm: 'Sanal makine' } as const
 
@@ -41,6 +46,7 @@ function NodeInspector({ node, edges, locked }: { node: DeviceNode; edges: Cable
   const realMgmtIp = useEditor((s) => s.runtime.mgmt?.hosts?.[node.id] ?? '')
   const catalogLoaded = useEditor((s) => s.deviceTypes.length > 0)
   const nodeStatus = useEditor((s) => s.runtime.nodes[node.id])
+  const labId = useEditor((s) => s.meta?.id)
   const [webBusy, setWebBusy] = useState(false)
   const [webMsg, setWebMsg] = useState<{ text: string; error: boolean } | null>(null)
   const d = node.data
@@ -145,6 +151,8 @@ function NodeInspector({ node, edges, locked }: { node: DeviceNode; edges: Cable
           )}
         </div>
       )}
+
+      {labId && <NodeRuntimeSection labId={labId} nodeId={node.id} />}
 
       <Field label="Ad" error={nameErr}>
         <input
@@ -306,6 +314,8 @@ function NodeInspector({ node, edges, locked }: { node: DeviceNode; edges: Cable
         </p>
       )}
 
+      {d.kind !== 'switch' && d.kind !== 'internet' && <Day0Section nodeId={node.id} disabled={locked} />}
+
       <details className="advanced">
         <summary>Gelişmiş</summary>
         {d.kind !== 'switch' && d.kind !== 'internet' && d.kind !== 'vm' ? (
@@ -337,6 +347,7 @@ function NodeInspector({ node, edges, locked }: { node: DeviceNode; edges: Cable
 function EdgeInspector({ edge, locked }: { edge: CableEdge; locked: boolean }) {
   const nodes = useEditor((s) => s.nodes)
   const removeEdge = useEditor((s) => s.removeEdge)
+  const labId = useEditor((s) => s.meta?.id ?? '')
   const aLbl = useEditor((s) => nodeIfaceLabel(s, edge.source, edge.data?.aIf ?? ''))
   const bLbl = useEditor((s) => nodeIfaceLabel(s, edge.target, edge.data?.bIf ?? ''))
   const a = nodes.find((n) => n.id === edge.source)?.data.name ?? edge.source
@@ -359,6 +370,12 @@ function EdgeInspector({ edge, locked }: { edge: CableEdge; locked: boolean }) {
           {b} / {bLbl}
         </dd>
       </dl>
+      {labId && (
+        <>
+          <LinkImpairSection key={`imp-${edge.id}`} labId={labId} linkId={edge.id} />
+          <CaptureSection key={`cap-${edge.id}`} labId={labId} linkId={edge.id} />
+        </>
+      )}
       <button type="button" className="btn btn-danger" disabled={locked} onClick={() => removeEdge(edge.id)} aria-label="Kabloyu sil">
         Kabloyu sil
       </button>
@@ -376,6 +393,8 @@ export function Inspector() {
   const node = selNodes.length === 1 && selEdges.length === 0 ? selNodes[0] : undefined
   const edge = selEdges.length === 1 && selNodes.length === 0 ? selEdges[0] : undefined
 
+  const labStatus = useEditor((s) => s.runtime.status)
+  const hasMeta = useEditor((s) => !!s.meta)
   const open = useUi((s) => s.inspectorOpen)
   const setOpen = useUi((s) => s.setInspectorOpen)
 
@@ -403,6 +422,7 @@ export function Inspector() {
             {nodes.length} cihaz · {edges.length} kablo
           </p>
           <p className="muted small">Kablo çekmek için cihazın sağındaki noktadan başka bir cihaza sürükleyin.</p>
+          <ResetDisksButton variant="panel" disabled={!hasMeta || (labStatus !== 'stopped' && labStatus !== 'pending' && labStatus !== 'error')} />
         </div>
       )}
       </div>

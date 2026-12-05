@@ -82,6 +82,13 @@ func TestValidateVMSpec(t *testing.T) {
 		{"extraargs geçerli", func(v *VMSpec) { v.ExtraArgs = []string{"-device", "foo,bar=1"} }, true},
 		{"yol virgül", func(v *VMSpec) { v.ImagePath = "/a/b,c.qcow2" }, false},
 		{"yol kontrol", func(v *VMSpec) { v.ImagePath = "/a/b\n.qcow2" }, false},
+		{"day0 cdrom", func(v *VMSpec) { v.ConfigMedia = &ConfigMedia{Path: "/m/d.iso", Format: "iso", Iface: "cdrom"} }, true},
+		{"day0 usb", func(v *VMSpec) { v.ConfigMedia = &ConfigMedia{Path: "/m/d.img", Format: "raw", Iface: "usb"} }, true},
+		{"day0 göreli yol", func(v *VMSpec) { v.ConfigMedia = &ConfigMedia{Path: "d.iso", Format: "iso", Iface: "cdrom"} }, false},
+		{"day0 virgül", func(v *VMSpec) { v.ConfigMedia = &ConfigMedia{Path: "/m/a,b.iso", Format: "iso", Iface: "cdrom"} }, false},
+		{"day0 kontrol", func(v *VMSpec) { v.ConfigMedia = &ConfigMedia{Path: "/m/a\n.iso", Format: "iso", Iface: "cdrom"} }, false},
+		{"day0 biçim", func(v *VMSpec) { v.ConfigMedia = &ConfigMedia{Path: "/m/d.iso", Format: "qcow2", Iface: "cdrom"} }, false},
+		{"day0 arayüz", func(v *VMSpec) { v.ConfigMedia = &ConfigMedia{Path: "/m/d.iso", Format: "iso", Iface: "floppy"} }, false},
 		{"tekil ifname", func(v *VMSpec) { v.IfNames = []string{"eth0", "eth1"} }, true},
 	}
 	for _, c := range cases {

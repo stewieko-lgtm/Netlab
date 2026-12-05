@@ -7,7 +7,7 @@
 #   --yes, -y          soru sorma (varsayılan cevaplar)
 #   --runtime docker|netns   cihaz çalışma ortamı (varsayılan docker)
 #   --no-images        cihaz imajlarını derleme
-#   --no-qemu          QEMU paketlerini (qemu-system-x86 qemu-utils ovmf) kurma
+#   --no-qemu          QEMU paketlerini (qemu-system-x86 qemu-utils ovmf genisoimage dosfstools mtools) kurma
 #   --listen ADRES     dinleme adresi (varsayılan 0.0.0.0:8080; yalnızca yeni config için)
 #   --help
 set -euo pipefail
@@ -134,6 +134,7 @@ if [ "$NO_QEMU" = 1 ]; then
     info "--no-qemu: QEMU paketleri atlandı (VM cihazları çalışmaz)"
 elif [ "$X86" = 1 ]; then
     pkgs+=(qemu-system-x86 qemu-utils ovmf) # ovmf: UEFI isteyen cihazlar (Nexus 9000v vb.)
+    pkgs+=(genisoimage dosfstools mtools)   # VM day-0 medyası (ISO ve FAT)
 else
     warn "x86_64 değil: QEMU paketleri (qemu-system-x86 qemu-utils) atlandı; VM cihazları çalışmaz."
 fi

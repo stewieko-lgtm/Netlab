@@ -12,6 +12,8 @@ package day0
 //     önemsiz, "config" kullanılır). Biçim belgeye göre; gerçek imajla doğrulanmadı.
 //   - iosxe-iso: ISO, iface cdrom, kökte `iosxe_config.txt` (CSR1000v/C8000v/C9800-CL
 //     day-0; etiket "config"). Gerçek imajla doğrulanmadı.
+//   - iosxr-iso: ISO, iface cdrom, kökte `iosxr_config.txt` (IOS XRv 9000 day-0;
+//     etiket "config"). vrnetlab/EVE-NG uygulamalarına göre; gerçek imajla doğrulanmadı.
 //   - iosv-disk: raw FAT (16 MiB), iface disk, kökte `ios_config.txt` (IOSv "config
 //     disk"). Doğrulanmadı.
 //   - nocloud: ISO, etiket `cidata`, `user-data` (cfg) + `meta-data` (instance-id,
@@ -46,6 +48,7 @@ const (
 	MediaJunosUSB   MediaMethod = "junos-usb"
 	MediaASAvISO    MediaMethod = "asav-iso"
 	MediaIOSXEISO   MediaMethod = "iosxe-iso"
+	MediaIOSXRISO   MediaMethod = "iosxr-iso"
 	MediaIOSvDisk   MediaMethod = "iosv-disk"
 	MediaNoCloud    MediaMethod = "nocloud"
 	MediaConfigDrv  MediaMethod = "configdrive"
@@ -83,7 +86,22 @@ func LookupMediaTools() MediaTools {
 
 // MediaMethods, desteklenen yöntemleri döndürür.
 func MediaMethods() []MediaMethod {
-	return []MediaMethod{MediaJunosUSB, MediaASAvISO, MediaIOSXEISO, MediaIOSvDisk, MediaNoCloud, MediaConfigDrv, MediaPANOSISO}
+	return []MediaMethod{MediaJunosUSB, MediaASAvISO, MediaIOSXEISO, MediaIOSXRISO, MediaIOSvDisk, MediaNoCloud, MediaConfigDrv, MediaPANOSISO}
+}
+
+// MediaInfo yöntemin medya dosyası uzantısını (".iso"|".img"), biçimini
+// ("iso"|"raw") ve qemu arayüz türünü ("cdrom"|"usb"|"disk") döndürür; yöntem
+// bilinmiyorsa ok=false. BuildMedia'nın çıktı adı: day0-<yöntem><uzantı>.
+func MediaInfo(m MediaMethod) (ext, format, iface string, ok bool) {
+	spec, ok := mediaSpecFor(m)
+	if !ok {
+		return "", "", "", false
+	}
+	format = "iso"
+	if spec.fat {
+		format = "raw"
+	}
+	return spec.ext, format, spec.iface, true
 }
 
 type mediaSpec struct {
@@ -110,6 +128,8 @@ func mediaSpecFor(m MediaMethod) (mediaSpec, bool) {
 		return mediaSpec{label: "config", iface: "cdrom", ext: ".iso", files: single("day0-config")}, true
 	case MediaIOSXEISO:
 		return mediaSpec{label: "config", iface: "cdrom", ext: ".iso", files: single("iosxe_config.txt")}, true
+	case MediaIOSXRISO:
+		return mediaSpec{label: "config", iface: "cdrom", ext: ".iso", files: single("iosxr_config.txt")}, true
 	case MediaNoCloud:
 		return mediaSpec{label: "cidata", iface: "cdrom", ext: ".iso", files: func(cfg, host string) (map[string][]byte, error) {
 			id := host

@@ -52,6 +52,47 @@ func (s *Server) wsContext(r *http.Request) (context.Context, context.CancelFunc
 	}
 }
 
+// wsEndWait sunucu başlatan kapanışta istemcinin kapatmasının beklendiği süredir.
+var wsEndWait = 2 * time.Second
+
+// wsEndMsg sunucunun bağlantıyı kapatmadan önce gönderdiği son metin mesajıdır
+// ({"event":"end","reason":"..."}). Paket özetlerinden ("t" alanı) ve /ws/events
+// zarflarından ("kind" alanı) "event" alanıyla ayrılır; ön yüz yok saymalıdır.
+type wsEndMsg struct {
+	Event  string `json:"event"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// wsEnd sunucu başlatan kapanışı tek kapanış çerçevesiyle yürütür. coder/websocket
+// alınan her kapanış çerçevesini yansıttığı için sunucu Close ile başlatırsa
+// istemcinin yanıtı ikinci bir kapanış çerçevesi doğurur (Chrome: "Close received
+// after close"). Bu yüzden önce son "end" mesajı gönderilir ve kapanışı istemcinin
+// başlatması beklenir (kütüphane yanıtı bir kez yansıtır); gelmezse, eski
+// istemciler için, Close ile kapatılır. rctx conn.CloseRead'in döndürdüğü bağlamdır.
+// Eşzamanlı yazıcı çalışmıyor olmalıdır.
+func wsEnd(conn *websocket.Conn, rctx context.Context, reason string) {
+	if rctx.Err() != nil { // istemci gitti ya da sunucu kapanıyor
+		_ = conn.CloseNow()
+		return
+	}
+	b, _ := json.Marshal(wsEndMsg{Event: "end", Reason: reason})
+	wctx, wc := context.WithTimeout(context.Background(), wsWriteTimeout)
+	err := conn.Write(wctx, websocket.MessageText, b)
+	wc()
+	if err != nil {
+		_ = conn.CloseNow()
+		return
+	}
+	t := time.NewTimer(wsEndWait)
+	defer t.Stop()
+	select {
+	case <-rctx.Done(): // istemci kapanışı başlattı; kütüphane yanıtladı
+		_ = conn.CloseNow()
+	case <-t.C:
+		_ = conn.Close(websocket.StatusNormalClosure, reason)
+	}
+}
+
 // eventMsg /ws/events üzerinden giden zarftır.
 //
 //	kind "state"       -> state (bağlanınca ilk mesaj)
@@ -89,8 +130,8 @@ func (s *Server) handleWSEvents(w http.ResponseWriter, r *http.Request) {
 		return // Accept yanıtı kendisi yazar
 	}
 	defer conn.CloseNow()
-	ctx = conn.CloseRead(ctx) // istemci mesajları yok sayılır; kontrol çerçeveleri (ping/close) işlenir
-	ctx, cancel := context.WithCancel(ctx)
+	crCtx := conn.CloseRead(ctx) // istemci mesajları yok sayılır; kontrol çerçeveleri (ping/close) işlenir
+	ctx, cancel := context.WithCancel(crCtx)
 	defer cancel()
 
 	out := make(chan []byte, wsOutQueue)
@@ -195,7 +236,7 @@ loop:
 	}
 	cancel()
 	<-writerDone
-	_ = conn.Close(websocket.StatusNormalClosure, "")
+	wsEnd(conn, crCtx, "")
 }
 
 // wsConn console.Conn'u coder/websocket üzerine kurar.

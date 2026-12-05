@@ -89,6 +89,8 @@ export interface DeviceType {
   model?: string
   available?: boolean
   interfaceLabels?: Record<string, string>
+  /** Day-0 yöntemi (vm şablonları); boşsa desteklenmiyor. */
+  day0Method?: string
   mgmt?: boolean
   defaults?: { cpus?: number; ramMb?: number; console?: string }
   consoles?: string[]

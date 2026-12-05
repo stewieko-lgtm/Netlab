@@ -28,7 +28,7 @@ internal/api/        REST + WS, gömülü web
 web/                 React uygulaması
 images/              Dockerfile: alpine-pc, frr-router
 deploy/              install.sh, netlab.service
-docs/                vmware-hazirlik.md, kullanim.md, vm-imajlari.md, sorun-giderme.md
+docs/                vmware-hazirlik.md, kullanim.md, vm-imajlari.md, sorun-giderme.md, asama3-plan.md
 test/integration/    root + netns testleri (-tags integration)
 ```
 
@@ -63,8 +63,19 @@ konsol (fan-out), VNC/noVNC, KVM yoksa TCG. Lab başına otomatik yönetim ağı
 için LAN'a sınırlı TCP proxy. Deploy öncesi RAM kontrolü, booting durumu. doctor/install.sh: qemu, /dev/kvm, nested,
 boş alan. Ayrıntı: [vm-imajlari.md](vm-imajlari.md).
 
-## Aşama 3
-IOL, çoklu lab ve kota, temalar, şekil/not, PNG dışa aktarma, lab zip içe/dışa aktarma.
+## Aşama 3 — tamamlandı (16 öneriden 7–16; kullanıcı VM'inde doğrulanacak: netem, gerçek VM day-0 medyaları, canlı snapshot)
+Geliştirici planı: [asama3-plan.md](asama3-plan.md); kullanıcı belgesi: [kullanim.md](kullanim.md).
+- **7 Kalıcı diskler:** VM overlay + UEFI VARS, docker konteynerleri korunur; "Diski sıfırla" (düğüm/lab); imaj uyuşmazlık hatası.
+- **8 Day-0 (konteyner):** router FRR (vtysh), pc kabuk betiği; şablon değişkenleri; iskelet uç noktası.
+- **9 Snapshot:** VM canlı (bellek dahil) ve disk-only; geri dön/sil; UEFI ve çalışırken dönüş kuralları (409).
+- **10 Lab zip:** diskli/disksiz dışa aktarma, içe aktarma, eksik imaj raporu.
+- **11 Düğüm başına başlat/durdur/yeniden başlat:** sağ tık menüsü, çoklu seçim.
+- **12 Paket yakalama:** pcap, canlı özet, Wireshark'a akış; 8 oturum / 1 GiB / 1 saat / 2 GiB kota.
+- **13 Link bozma:** netem ile gecikme, jitter, kayıp, hız; canlı uygulama.
+- **14 Notlar ve şekiller:** metin, dikdörtgen, elips.
+- **15 PNG/SVG dışa aktarma:** diyagram görüntüsü.
+- **16 Kaynak göstergesi:** sunucu ve düğüm CPU/RAM/disk.
+- VM day-0 medyası: ISO/FAT/disk yöntemleri, şablon başına ([vm-imajlari.md](vm-imajlari.md#6-vm-day-0-yapılandırması)).
 
 ## Bitti ölçütü (MVP)
 Burada: `go test ./...`, `go test -tags integration ./test/...`, `npm run build`, Vitest, shellcheck geçer.

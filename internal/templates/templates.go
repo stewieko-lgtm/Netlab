@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+
+	"github.com/stewieko-lgtm/netlab/internal/day0"
 )
 
 // Template bir VM türünün çalıştırma tanımıdır.
@@ -31,6 +33,9 @@ type Template struct {
 	ReadyRegex                        string
 	RequiresKVM                       bool
 	LoginNote, BootNote, DownloadNote string
+	// Day0 day-0 medya yöntemidir (day0.MediaMethod; boş = desteklenmiyor).
+	// Day0Skeleton başlangıç metnidir (text/template, day0.RenderData alanları).
+	Day0, Day0Skeleton string
 }
 
 // Cat şablon kataloğudur.
@@ -40,6 +45,15 @@ type Cat struct {
 }
 
 var defaultCat = newCat(builtin())
+
+func init() {
+	// day0 iskelet kaydı (GET /api/day0/skeleton?kind=vm&template=...).
+	for _, t := range defaultCat.list {
+		if t.Day0 != "" {
+			day0.RegisterSkeleton(t.ID, t.Day0, t.Day0Skeleton)
+		}
+	}
+}
 
 // Catalog gömülü kataloğu döndürür.
 func Catalog() *Cat { return defaultCat }

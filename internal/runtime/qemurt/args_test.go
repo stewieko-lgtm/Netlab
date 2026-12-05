@@ -143,3 +143,54 @@ func TestDeterministicNames(t *testing.T) {
 		t.Error("ad deterministik, tuz farklı olmalı")
 	}
 }
+
+func TestBuildArgsDay0Media(t *testing.T) {
+	has := func(a []string, want ...string) bool {
+		for i := 0; i+len(want) <= len(a); i++ {
+			if reflect.DeepEqual(a[i:i+len(want)], want) {
+				return true
+			}
+		}
+		return false
+	}
+	mk := func(bus, iface, path string, extra ...string) []string {
+		spec := &rt.VMSpec{CPUs: 1, RAMMB: 256, DiskBus: bus, ExtraArgs: extra,
+			ConfigMedia: &rt.ConfigMedia{Path: path, Format: "raw", Iface: iface}}
+		return BuildArgs(spec, testPaths(), "kvm")
+	}
+	if a := mk("virtio", "cdrom", "/m/d,x.iso"); !has(a, "-drive", "file=/m/d,,x.iso,id=day0,format=raw,media=cdrom,readonly=on,if=ide") {
+		t.Errorf("cdrom: %q", a)
+	}
+	a := mk("virtio", "usb", "/m/d.img")
+	if !has(a, "-device", "qemu-xhci,id=day0xhci") ||
+		!has(a, "-drive", "if=none,id=day0,format=raw,file=/m/d.img,readonly=on") ||
+		!has(a, "-device", "usb-storage,drive=day0,bus=day0xhci.0") {
+		t.Errorf("usb: %q", a)
+	}
+	// ExtraArgs zaten xhci içeriyorsa ikinci denetleyici eklenmez.
+	a = mk("virtio", "usb", "/m/d.img", "-device", "qemu-xhci,id=xhci")
+	n := 0
+	for _, x := range a {
+		if strings.Contains(x, "qemu-xhci") {
+			n++
+		}
+	}
+	if n != 1 || !has(a, "-device", "usb-storage,drive=day0") {
+		t.Errorf("usb ortak xhci: %q", a)
+	}
+	if a := mk("virtio", "disk", "/m/d.img"); !has(a, "-drive", "file=/m/d.img,id=day0,if=virtio,format=raw,readonly=on") {
+		t.Errorf("disk virtio: %q", a)
+	}
+	if a := mk("scsi", "disk", "/m/d.img"); !has(a, "-device", "scsi-hd,drive=day0,bus=scsi0.0") {
+		t.Errorf("disk scsi: %q", a)
+	}
+	if a := mk("sata", "disk", "/m/d.img"); !has(a, "-device", "ide-hd,drive=day0,bus=ahci.1") {
+		t.Errorf("disk sata: %q", a)
+	}
+	spec := &rt.VMSpec{CPUs: 1, RAMMB: 256}
+	for _, x := range BuildArgs(spec, testPaths(), "kvm") {
+		if strings.Contains(x, "day0") {
+			t.Errorf("medya yokken day0 argümanı: %q", x)
+		}
+	}
+}

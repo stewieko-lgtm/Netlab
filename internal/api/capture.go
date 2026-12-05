@@ -281,6 +281,7 @@ func (s *Server) handleWSCapture(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.CloseNow()
 	ctx = conn.CloseRead(ctx)
+	rctx := ctx
 	ping := time.NewTicker(wsPingEvery)
 	defer ping.Stop()
 	for {
@@ -296,7 +297,7 @@ func (s *Server) handleWSCapture(w http.ResponseWriter, r *http.Request) {
 			}
 		case sum, ok := <-ch:
 			if !ok { // yakalama bitti
-				_ = conn.Close(websocket.StatusNormalClosure, "yakalama bitti")
+				wsEnd(conn, rctx, "yakalama bitti")
 				return
 			}
 			b, _ := json.Marshal(sum)
